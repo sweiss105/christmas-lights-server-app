@@ -58,14 +58,14 @@ describe('video effect', () => {
     expect(g[5]).toBeCloseTo(0.0722, 1);
   });
 
-  it('converts sRGB to linear', () => {
+  it('lights a byte as byte/255, like a Solid colour', () => {
     const v = packed(1, 1, 1, [image(1, 1, () => [128, 128, 128])]);
     const l = buildLayout({
       controllers: [{ id: 'c', name: 'C', host: 'x', pixelCount: 1 }],
       runs: [{ id: 'r', controller: 'c', start: 0, count: 1, positions: [[0, 1, 0]] }],
       screens: { s: { name: 'S', shape: 'flat', position: [0, 1, 0], rotation: [0, 0, 0], size: [1, 1], projection: 'straight', lights: { mode: 'covered' } } as ScreenConfig },
     });
-    expect(render({}, l, v, 0)[0]).toBeCloseTo(0.216, 1);
+    expect(Math.abs(render({}, l, v, 0)[0]! - 128 / 255)).toBeLessThanOrEqual(0.02);
   });
 
   it('fit: black bars; fill: crops the sides', () => {
@@ -76,7 +76,7 @@ describe('video effect', () => {
     // A left-to-right ramp: with fill the light at u=.1 reads x=.3 of the frame, with stretch x=.1.
     const ramp = packed(100, 50, 1, [image(100, 50, (x) => [Math.round((x * 255) / 99), 0, 0])]);
     const l = layoutFor([[-0.4, 1, 0]], [1, 1]); // u = .1, v = .5
-    const lin = (px: number) => Math.pow((px / 255 + 0.055) / 1.055, 2.4);
+    const lin = (px: number) => px / 255;
     expect(render({ fit: 'fill' }, l, ramp, 0)[0]).toBeCloseTo(lin(29.5 * 255 / 99), 1);
     expect(render({ fit: 'stretch' }, l, ramp, 0)[0]).toBeCloseTo(lin(9.5 * 255 / 99), 1);
   });

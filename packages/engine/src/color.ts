@@ -26,10 +26,3 @@ export function hsv(h: number, s: number, v: number): RGB {
 
 export const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
 export const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
-
-/** sRGB byte (0..255) → linear 0..1, via a lookup table. */
-const SRGB_LUT = Float32Array.from({ length: 256 }, (_, i) => {
-  const c = i / 255;
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-});
-export const srgbToLinear = (byte: number): number => SRGB_LUT[byte] ?? 0;

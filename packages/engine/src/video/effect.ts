@@ -1,4 +1,4 @@
-import { clamp01, srgbToLinear } from '../color.js';
+import { clamp01 } from '../color.js';
 import type { EffectDef, Params, RenderFn } from '../effects.js';
 import type { Layout } from '../layout.js';
 import type { VideoFrames } from './media.js';
@@ -88,7 +88,7 @@ export const videoEffect: EffectDef = {
         const a = (y0 * w + x0) * 3, b = (y0 * w + x1) * 3, c = (y1 * w + x0) * 3, d = (y1 * w + x1) * 3;
         let r = 0, g = 0, bl = 0;
         for (let k = 0; k < 3; k++) {
-          const val = w00 * srgbToLinear(px[a + k]!) + w10 * srgbToLinear(px[b + k]!) + w01 * srgbToLinear(px[c + k]!) + w11 * srgbToLinear(px[d + k]!);
+          const val = (w00 * px[a + k]! + w10 * px[b + k]! + w01 * px[c + k]! + w11 * px[d + k]!) * (1 / 255);
           if (k === 0) r = val; else if (k === 1) g = val; else bl = val;
         }
         r *= bright; g *= bright; bl *= bright;
