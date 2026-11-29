@@ -4,11 +4,12 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { dirname, join } from 'node:path';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { buildLayout, checkPaletteStops, Engine, EFFECTS, LayoutError, PALETTE_NAMES, validateScene, type LayerConfig, type LayoutConfig, type SavedPalette, type SceneConfig } from '@xmas/engine';
+import { buildLayout, checkPaletteStops, Engine, EFFECTS, LayoutError, PALETTE_NAMES, validateScene, type LayerConfig, type Layout, type LayoutConfig, type MediaLibrary, type SavedPalette, type SceneConfig } from '@xmas/engine';
 import { registerMapping } from './mapping.js';
 import { OutputLoop } from './output.js';
 import { inWindow, isTimeZone, nextWindow, playlistPosition, type PlaylistConfig, type ScheduleConfig } from './show.js';
 import { DEFAULT_HOUSE, saveState, type HouseConfig, type HousePart, type PresetConfig, type ShowState } from './store.js';
+import { registerVideos } from './videos.js';
 import { discover, getInfo, getPresets, releaseToPreset } from './wled.js';
 
 export interface AppOptions {
@@ -51,6 +52,7 @@ export interface App {
   server: FastifyInstance; output: OutputLoop; engine: () => Engine;
   /** Advance playlists and the schedule (runs every second in production). */ tick: () => Promise<void>;
   show: ShowControls;
+  /** Remove stale video upload folders (runs at startup and about once a minute). */ sweepVideos: () => Promise<void>;
 }
 
 export class HttpError extends Error { constructor(public statusCode: number, message: string) { super(message); } }
@@ -61,7 +63,11 @@ const MAX_NAME = 80;
 
 export async function createApp(opts: AppOptions): Promise<App> {
   const state = opts.state;
-  let engine = new Engine(buildLayout(state.layout));
+  // Video frames come from files in the data folder; registerVideos fills this in once the server exists.
+  let videos: ReturnType<typeof registerVideos> | undefined;
+  const media: MediaLibrary = { video: (id) => videos?.media.video(id) };
+  const makeEngine = (layout: Layout) => new Engine(layout, { media });
+  let engine = makeEngine(buildLayout(state.layout));
   engine.setOutput({ brightness: state.output.brightness, gamma: state.output.gamma });
   if (state.activeScene && state.scenes[state.activeScene]) {
     // Prefer the staged copy, so Blind edits that weren't sent stay pending across a restart.
@@ -145,8 +151,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
   const rev = { boot: randomUUID(), n: 0, by: '' };
   server.addHook('onResponse', async (req, reply) => {
     if (req.method === 'GET' || req.method === 'HEAD' || !req.url.startsWith('/api/') || reply.statusCode >= 400) return;
-    // Live previews change nothing stored; counting them would make every other tab reload on each slider move.
-    if (req.url.startsWith('/api/stage/preview')) return;
+    // Live previews and video chunks (the upload's finish counts) change nothing stored; counting them would make every other tab reload on each slider move.
+    if (req.url.startsWith('/api/stage/preview') || /^\/api\/videos\/[^/]+\/chunks\//.test(req.url)) return;
     const by = req.headers['x-client-id'];
     rev.n++;
     rev.by = typeof by === 'string' ? by.slice(0, 64) : '';
@@ -187,7 +193,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
 
   server.put<{ Body: LayoutConfig }>('/api/layout', async (req) => {
     let next: Engine;
-    try { next = new Engine(buildLayout(req.body)); } catch (e) { throw e instanceof LayoutError ? bad(e) : bad(e); }
+    try { next = makeEngine(buildLayout(req.body)); } catch (e) { throw e instanceof LayoutError ? bad(e) : bad(e); }
     next.setOutput(engine.output);
     // Keep the current scene if it still fits the new layout (its groups may have gone).
     if (state.activeScene) {
@@ -246,7 +252,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (apply !== 'true' && apply !== 'false') throw new HttpError(400, 'apply must be true or false');
     if (!sceneNameOk(req.params.name)) throw new HttpError(400, `a scene name must be 1..${MAX_NAME} characters`);
     let valid: SceneConfig;
-    const probe = new Engine(engine.layout);
+    const probe = makeEngine(engine.layout);
     try { valid = probe.setScene({ ...req.body, name: req.params.name, layers: withSavedPalettes(req.body?.layers) }); } catch (e) { throw bad(e); }
     state.scenes[valid.name] = valid;
     if (preview?.of === valid.name && (apply === 'true' || JSON.stringify(engine.scene) === JSON.stringify(valid))) {
@@ -327,7 +333,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     const name = typeof req.body?.name === 'string' ? req.body.name : '';
     if (!sceneNameOk(name)) throw new HttpError(400, `a scene name must be 1..${MAX_NAME} characters`);
     let valid: SceneConfig;
-    try { valid = new Engine(engine.layout).setScene({ ...req.body, name, layers: withSavedPalettes(req.body?.layers) }); } catch (e) { throw bad(e); }
+    try { valid = makeEngine(engine.layout).setScene({ ...req.body, name, layers: withSavedPalettes(req.body?.layers) }); } catch (e) { throw bad(e); }
     const showing = preview ? preview.of : state.activeScene;
     const fade = showing === name ? {} : { fade: fadeSeconds() };
     const stored = Object.hasOwn(state.scenes, name) ? state.scenes[name]! : undefined;
@@ -465,7 +471,9 @@ export async function createApp(opts: AppOptions): Promise<App> {
   });
 
   /** Called every second: advance a playlist, and switch the show on/off when the schedule says so. */
+  let lastSweep = 0;
   const tick = async () => {
+    if (now() - lastSweep >= 60_000) { lastSweep = now(); await videos?.sweep().catch((e) => server.log.error(e)); }
     await dailyBackup().catch((e) => server.log.error(e));
     await advancePlaylist();
     const s = state.schedule;
@@ -528,7 +536,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     const d = data as Partial<ShowState> | null;
     if (!d || typeof d !== 'object' || !d.layout || typeof d.scenes !== 'object' || !d.output) throw new HttpError(400, 'not a lights backup (needs layout, scenes and output)');
     let next: Engine;
-    try { next = new Engine(buildLayout(d.layout)); } catch (e) { throw bad(e); }
+    try { next = makeEngine(buildLayout(d.layout)); } catch (e) { throw bad(e); }
     for (const sc of Object.values(d.scenes ?? {})) {
       try { validateScene(sc, next.layout); } catch (e) { throw new HttpError(400, `scene "${sc?.name}": ${(e as Error).message}`); }
     }
@@ -642,6 +650,14 @@ export async function createApp(opts: AppOptions): Promise<App> {
 
   server.addContentTypeParser(['model/gltf-binary', 'application/octet-stream'], { parseAs: 'buffer', bodyLimit: MAX_MODEL_BYTES },
     (_req, body, done) => done(null, body));
+
+  videos = registerVideos(server, {
+    state, dataDir: dirname(opts.statePath), persist,
+    sceneUses: (id) => Object.values(state.scenes)
+      .filter((sc) => sc.layers?.some((l) => l.effect === 'video' && (l.params as Record<string, unknown> | undefined)?.video === id))
+      .map((sc) => sc.name),
+  });
+  void videos.sweep().catch((e) => server.log.error(e));
 
   server.get('/api/house', async () => house());
 
@@ -900,5 +916,5 @@ export async function createApp(opts: AppOptions): Promise<App> {
     setHomeAssistantStatus: (fn) => { homeAssistantStatus = fn; },
   };
 
-  return { server, output, engine: () => engine, tick, show };
+  return { server, output, engine: () => engine, tick, show, sweepVideos: () => videos!.sweep() };
 }
