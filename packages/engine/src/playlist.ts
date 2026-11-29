@@ -1,4 +1,4 @@
-/** Playlist timing: pure functions of the time they're given, shared by the server and the browser demo. */
+/** Playlist timing: pure functions of the time they're given (the server's show automation uses them). */
 
 export interface PlaylistEntry {
   scene: string;

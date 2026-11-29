@@ -277,7 +277,7 @@ describe('feathered groups (soft-edged selections)', () => {
 });
 
 describe('playlist timing', () => {
-  it('is exported by the engine, so the browser demo can play playlists', () => {
+  it('is exported by the engine', () => {
     expect(playlistPosition([{ scene: 'a', seconds: 10 }, { scene: 'b', seconds: 10 }], 0, 15_000, true).index).toBe(1);
   });
 });

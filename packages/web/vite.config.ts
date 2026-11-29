@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 
 // The engine is imported from TypeScript source ("source" export condition), so the browser
 // preview runs exactly the code that drives the porch.
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
   plugins: [react()],
   resolve: { conditions: ['source'] },
   server: {
@@ -12,8 +12,7 @@ export default defineConfig(({ mode }) => ({
     proxy: { '/api': process.env.XMAS_API ?? 'http://127.0.0.1:8090' },
   },
   build: {
-    // The public demo (vite build --mode demo) is built next to the real UI, never over it.
-    outDir: mode === 'demo' ? 'dist-demo' : 'dist',
+    outDir: 'dist',
     emptyOutDir: true,
     chunkSizeWarningLimit: 1500,
     // Big libraries that rarely change get their own files, so a deploy only re-downloads the app code.
@@ -30,4 +29,4 @@ export default defineConfig(({ mode }) => ({
       },
     },
   },
-}));
+});
