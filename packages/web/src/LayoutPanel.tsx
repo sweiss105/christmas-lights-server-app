@@ -159,11 +159,17 @@ function RunInspector({ show, layout: l, run, draft, drawing, onDrawingChange, o
                 onBlur={() => draft.endGesture()} />
             ))}
             {run.coil && (i < points.length - 1 ? (() => {
-              const straight = run.coil.skip?.includes(i) ?? false;
-              const skip = straight ? run.coil.skip!.filter((n) => n !== i) : [...(run.coil.skip ?? []), i].sort((a, b) => a - b);
-              return <button className="icon-btn small" aria-pressed={!straight} aria-label={`Path to point ${i + 2}: ${straight ? 'straight' : 'coiled'}`}
-                title={straight ? 'Straight to the next point (e.g. down a post). Click to coil.' : 'Coiled to the next point. Click to run straight.'}
-                onClick={() => draft.edit(updateRun(l, id, { coil: { ...run.coil!, skip: skip.length ? skip : undefined } }))}><SegmentIcon straight={straight} /></button>;
+              // Each click moves on: coiled → coiled the other way (crossing the pass before) → straight → coiled.
+              const mode: SegmentMode = run.coil.skip?.includes(i) ? 'straight' : run.coil.cross?.includes(i) ? 'crossed' : 'coiled';
+              const next: SegmentMode = mode === 'coiled' ? 'crossed' : mode === 'crossed' ? 'straight' : 'coiled';
+              const set = (list: number[] | undefined, on: boolean) => {
+                const out = (list ?? []).filter((n) => n !== i);
+                if (on) out.push(i);
+                return out.length ? out.sort((a, b) => a - b) : undefined;
+              };
+              return <button className="icon-btn small" aria-pressed={mode !== 'straight'} aria-label={`Path to point ${i + 2}: ${SEGMENT_LABEL[mode]}`}
+                title={SEGMENT_TITLE[mode]}
+                onClick={() => draft.edit(updateRun(l, id, { coil: { ...run.coil!, skip: set(run.coil!.skip, next === 'straight'), cross: set(run.coil!.cross, next === 'crossed') } }))}><SegmentIcon mode={mode} /></button>;
             })() : <span />)}
             <button className="icon-btn small" aria-label={`Add a point after point ${i + 1}`} onClick={() => draft.edit(insertPoint(l, id, i))}>+</button>
             <button className="icon-btn small" aria-label={`Remove point ${i + 1}`} disabled={points.length < 2} onClick={() => draft.edit(removePoint(l, id, i))}>−</button>
@@ -206,11 +212,20 @@ function IdentifyButton({ show, run, saved }: { show: Show; run: RunConfig; save
   );
 }
 
-/** A wavy line for a coiled stretch, a straight one for a straight stretch. */
-function SegmentIcon({ straight }: { straight: boolean }) {
+type SegmentMode = 'coiled' | 'crossed' | 'straight';
+const SEGMENT_LABEL: Record<SegmentMode, string> = { coiled: 'coiled', crossed: 'coiled the other way', straight: 'straight' };
+const SEGMENT_TITLE: Record<SegmentMode, string> = {
+  coiled: 'Coiled to the next point. Click to wind it the other way.',
+  crossed: 'Coiled the other way, so it crosses a pass it comes back over (down a post and back up makes X’s). Click to run straight.',
+  straight: 'Straight to the next point (e.g. down a post). Click to coil.',
+};
+
+/** A wavy line for a coiled stretch (flipped when wound the other way), a straight one for a straight stretch. */
+function SegmentIcon({ mode }: { mode: SegmentMode }) {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-      {straight ? <path d="M3 9h12" /> : <path d="M2 9c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0" />}
+      {mode === 'straight' ? <path d="M3 9h12" /> : mode === 'coiled' ? <path d="M2 9c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0" />
+        : <><path d="M2 9c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0" opacity="0.4" /><path d="M2 9c1.5 4 3 4 4.5 0s3-4 4.5 0 3 4 4.5 0" /></>}
     </svg>
   );
 }
