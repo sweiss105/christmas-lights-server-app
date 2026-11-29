@@ -19,6 +19,7 @@ const FAIL_LOAD = "This browser can't play this video file. Try saving it as MP4
 const FAIL_STALLED = 'The video stopped converting part-way. Try again, or save it as MP4 (H.264) first.';
 const LOAD_TIMEOUT_MS = 15_000;
 const SEEK_TIMEOUT_MS = 10_000;
+const FRAME_WAIT_MS = 300;
 const aborted = () => new DOMException('Cancelled', 'AbortError');
 
 /** Wait for the `ok` event on the element, failing on error, timeout or Cancel. */
@@ -36,15 +37,16 @@ function wait(el: HTMLVideoElement, ok: string, signal: AbortSignal, timeoutMs: 
   });
 }
 
-/** After a seek, let Safari paint the sought frame (where the browser can tell us when). */
+/** After a seek, give Safari a moment to paint the sought frame. Soft: no frame callback in time just carries on. */
 function nextFrame(el: HTMLVideoElement, signal: AbortSignal): Promise<void> {
   const rvfc = (el as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
   if (!rvfc) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); reject(new Error(FAIL_STALLED)); }, SEEK_TIMEOUT_MS);
-    const onAbort = () => { clearTimeout(timer); reject(aborted()); };
+    const finish = (fn: () => void) => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); fn(); };
+    const onAbort = () => finish(() => reject(aborted()));
+    const timer = setTimeout(() => finish(resolve), FRAME_WAIT_MS);
     signal.addEventListener('abort', onAbort);
-    rvfc.call(el, () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); resolve(); });
+    rvfc.call(el, () => finish(resolve));
   });
 }
 
@@ -73,11 +75,9 @@ export async function convertVideo(file: File, o: { quality: 'standard' | 'high'
     for (let i = 0; i < times.length; i++) {
       if (o.signal.aborted) throw aborted();
       const seeked = wait(video, 'seeked', o.signal, SEEK_TIMEOUT_MS, FAIL_STALLED);
-      const frame = nextFrame(video, o.signal);
-      frame.catch(() => {}); // reported through the awaits below
       video.currentTime = Math.min(times[i]!, Math.max(0, duration - 0.001));
       await seeked;
-      await frame;
+      await nextFrame(video, o.signal);
       ctx.drawImage(video, 0, 0, size.width, size.height);
       const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
       if (!blob) throw new Error("This browser couldn't make a picture from the video.");
