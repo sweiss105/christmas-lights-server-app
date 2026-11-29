@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -124,10 +124,43 @@ describe('video start times', () => {
 
   it('after a restart the clip carries on from where it was', async () => {
     const wall = Date.parse('2026-12-21T20:00:00Z');
-    const { app } = await makeApp({ stageStarts: { l: wall - 3000 } }, wall);
-    await frame(app);
+    const first = await makeApp({ activeScene: null }, wall);
+    await post(first.app, '/api/scenes/Red/activate');
+    await frame(first.app); // the layer starts now, and Go saved the state
+    await post(first.app, '/api/stage/restart', {}); // saves the start
+    const saved = JSON.parse(await readFile(first.statePath, 'utf8')) as ShowState;
+    expect(Math.abs(saved.stageStarts!.l! - wall)).toBeLessThan(300);
+    // 3 s later: the saved start is 3 s older than the second server's clock.
+    const later = await makeApp(saved, wall + 3000);
+    await frame(later.app);
+    const s = await status(later.app);
+    expect(Math.abs(s.stage.starts.l - ((await clock(later.app)) - 3))).toBeLessThan(0.3);
+  });
+
+  it('a layout preview whose scene no longer fits falls back instead of failing; DELETE always gets out', async () => {
+    const { app, state } = await makeApp();
+    const withGroup = { ...layout(), groups: { Only: { runs: ['r'] } } };
+    expect((await app.server.inject({ method: 'POST', url: '/api/layout/preview', payload: withGroup })).statusCode).toBe(200);
+    // While previewing, a scene may use the preview-only group...
+    const grouped = { name: 'Grouped', layers: [{ id: 'l', effect: 'solid', group: 'Only', params: { color: '#00ff00' } }] };
+    expect((await app.server.inject({ method: 'PUT', url: '/api/scenes/Grouped', payload: grouped })).statusCode).toBe(200);
+    expect((await post(app, '/api/scenes/Grouped/activate')).statusCode).toBe(200);
+    // ...and leaving the preview must still work.
+    const res = await app.server.inject({ method: 'DELETE', url: '/api/layout/preview' });
+    expect(res.statusCode).toBe(200);
     const s = await status(app);
-    expect(Math.abs(s.stage.starts.l - ((await clock(app)) - 3))).toBeLessThan(0.3);
+    expect(s.layoutPreview).toBe(false);
+    expect(s.scene).toBeNull();
+    expect(state.layout).toEqual(layout());
+  });
+
+  it('POST /api/layout/preview falls back to a dark stage when the scene does not fit', async () => {
+    const { app } = await makeApp({ layout: { ...layout(), groups: { Only: { runs: ['r'] } } }, scenes: { G: { name: 'G', layers: [{ id: 'l', effect: 'solid', group: 'Only' }] } }, activeScene: 'G' });
+    const res = await app.server.inject({ method: 'POST', url: '/api/layout/preview', payload: layout() });
+    expect(res.statusCode).toBe(200);
+    const s = await status(app);
+    expect(s.layoutPreview).toBe(true);
+    expect(s.scene).toBeNull();
   });
 
   it('saves the start as epoch ms', async () => {

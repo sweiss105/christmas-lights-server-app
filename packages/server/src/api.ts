@@ -70,6 +70,13 @@ export async function createApp(opts: AppOptions): Promise<App> {
   const makeEngine = (layout: Layout) => new Engine(layout, { media });
   let engine = makeEngine(buildLayout(state.layout));
   engine.setOutput({ brightness: state.output.brightness, gamma: state.output.gamma });
+  /**
+   * Put a scene on stage (on `on`, the live engine unless a new one is being built). `starts` says
+   * what happens to the layers' clocks (videos): 'fresh' starts them over, 'keep' leaves each
+   * layer's clock alone, or pass the start times to carry over.
+   */
+  const stage = (scene: SceneConfig, o: { fade?: number; starts: 'fresh' | 'keep' | Record<string, number> }, on: Engine = engine) =>
+    on.setScene(scene, o.fade === undefined ? { starts: o.starts } : { fade: o.fade, starts: o.starts });
   const output = new OutputLoop(() => engine, state.output.fps);
   output.onWarn = (m) => server.log.warn(m);
   /** Layer start times are engine time (seconds since this server started); saved as epoch ms so they survive a restart. */
@@ -79,8 +86,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
     // Prefer the staged copy, so Blind edits that weren't sent stay pending across a restart.
     const staged = state.stage?.name === state.activeScene ? state.stage : undefined;
     const saved = Object.fromEntries(Object.entries(state.stageStarts ?? {}).filter(([, v]) => Number.isFinite(v)).map(([k, v]) => [k, fromEpoch(v)]));
-    try { engine.setScene(staged ?? state.scenes[state.activeScene]!, { starts: saved }); } catch {
-      try { engine.setScene(state.scenes[state.activeScene]!, { starts: saved }); } catch { state.activeScene = null; }
+    try { stage(staged ?? state.scenes[state.activeScene]!, { starts: saved }); } catch {
+      try { stage(state.scenes[state.activeScene]!, { starts: saved }); } catch { state.activeScene = null; }
     }
   }
   const changeListeners = new Set<() => void>();
@@ -93,12 +100,6 @@ export async function createApp(opts: AppOptions): Promise<App> {
   let preview: { of: string; base: SceneConfig } | null = null;
   /** A layout being tried on the porch (the web UI's Setup screen). In memory only: never saved, so a restart brings back the saved layout. */
   let layoutPreview: LayoutConfig | null = null;
-  /**
-   * Put a scene on stage. `starts` says what happens to the layers' clocks (videos): 'fresh' starts
-   * them over, 'keep' leaves each layer's clock alone, or pass the start times to carry over.
-   */
-  const stage = (scene: SceneConfig, o: { fade?: number; starts: 'fresh' | 'keep' | Record<string, number> }) =>
-    engine.setScene(scene, o.fade === undefined ? { starts: o.starts } : { fade: o.fade, starts: o.starts });
   /** What's on stage as far as saving goes: never an unsaved preview. */
   const storedStage = () => (preview ? preview.base : engine.scene);
   /** Save, recording what's on stage so a restart can bring it back exactly, then tell whoever listens. */
@@ -216,8 +217,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
     // Keep the current scene if it still fits the new layout (its groups may have gone).
     if (state.activeScene) {
       // Keep what's on stage (Blind edits stay pending); fall back to the saved copy if it doesn't fit.
-      try { next.setScene(storedStage(), { starts }); } catch {
-        try { next.setScene(state.scenes[state.activeScene]!, { starts }); } catch { state.activeScene = null; }
+      try { stage(storedStage(), { starts }, next); } catch {
+        try { stage(state.scenes[state.activeScene]!, { starts }, next); } catch { state.activeScene = null; }
       }
     }
     engine = next;
@@ -229,19 +230,29 @@ export async function createApp(opts: AppOptions): Promise<App> {
     return { pixels: engine.layout.count, groups: [...engine.layout.groups.keys()] };
   });
 
-  /** Swap in an engine for `cfg` with the scene on stage and its start times carried over; throws 400 (engine unchanged) if it doesn't fit. */
-  const swapLayout = (cfg: LayoutConfig) => {
-    let next: Engine;
-    try { next = makeEngine(buildLayout(cfg)); } catch (e) { throw bad(e); }
+  /**
+   * Swap in an engine for `cfg` (already known to be valid), carrying the scene on stage and its
+   * start times across. A scene that doesn't fit falls back like PUT /api/layout does: what's stored
+   * on stage, then the saved copy, else a dark stage.
+   */
+  const swapLayout = async (cfg: LayoutConfig) => {
+    const next = makeEngine(buildLayout(cfg));
     next.setOutput(engine.output);
-    try { next.setScene(engine.scene, { starts: engine.layerStarts() }); } catch (e) { throw bad(e); }
+    const starts = engine.layerStarts();
+    const tries = [engine.scene, storedStage(), ...(state.activeScene ? [state.scenes[state.activeScene]!] : [])];
+    let dropped = false;
+    const fit = tries.findIndex((sc) => { try { stage(sc, { starts }, next); return true; } catch { return false; } });
+    if (fit > 0) preview = null; // an unsaved Live preview that no longer fits is dropped
+    if (fit < 0) { preview = null; dropped = state.activeScene !== null; state.activeScene = null; }
     engine = next;
     mapping.stop(); // pixel codes follow the layout, so a running sequence would no longer match it
+    if (dropped) await persist();
   };
 
   /** Try an unsaved layout on the porch (Setup's live preview). Nothing is saved; videos keep playing. */
   server.post<{ Body: LayoutConfig }>('/api/layout/preview', async (req) => {
-    swapLayout(req.body);
+    try { buildLayout(req.body); } catch (e) { throw bad(e); }
+    await swapLayout(req.body);
     layoutPreview = req.body;
     return { pixels: engine.layout.count };
   });
@@ -249,8 +260,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
   /** End a layout preview: the saved layout comes back. */
   server.delete('/api/layout/preview', async () => {
     if (layoutPreview) {
-      swapLayout(state.layout);
       layoutPreview = null;
+      await swapLayout(state.layout);
     }
     return { pixels: engine.layout.count };
   });
@@ -602,7 +613,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (state.videos) state.videos = validVideos(state.videos); // never trust file names from a backup
     next.setOutput({ brightness: state.output.brightness, gamma: state.output.gamma });
     const staged = state.activeScene && (state.stage?.name === state.activeScene ? state.stage : state.scenes[state.activeScene]);
-    if (staged) { try { next.setScene(staged); } catch { state.activeScene = null; } }
+    if (staged) { try { stage(staged, { starts: 'fresh' }, next); } catch { state.activeScene = null; } }
     engine = next;
     preview = null;
     layoutPreview = null;
