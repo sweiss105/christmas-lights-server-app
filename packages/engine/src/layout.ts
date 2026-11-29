@@ -42,6 +42,12 @@ export interface CoilConfig {
   pitch: number;
   /** Segments (0 = first point to second) the string runs straight along instead, e.g. down a post. */
   skip?: number[];
+  /**
+   * Segments wound the other way round. A string that comes back over a stretch it already covered
+   * (down a post, then back up it) would otherwise lie on top of itself; wound the other way, the two
+   * passes cross in X's.
+   */
+  cross?: number[];
 }
 
 export const MAX_COIL_RADIUS = 0.5;
@@ -116,6 +122,7 @@ function coilPath(points: Vec3[], coil: CoilConfig, runId: string): Vec3[] {
   if (!(radius > 0 && radius <= MAX_COIL_RADIUS)) throw new LayoutError(`run "${runId}" coil radius must be between 0 and ${MAX_COIL_RADIUS} m`);
   if (!(pitch > 0)) throw new LayoutError(`run "${runId}" coil pitch must be more than 0`);
   const skip = new Set(coil.skip ?? []);
+  const cross = new Set(coil.cross ?? []);
   const out: Vec3[] = [];
   for (let s = 0; s + 1 < points.length; s++) {
     const a = points[s]!, b = points[s + 1]!;
@@ -130,9 +137,10 @@ function coilPath(points: Vec3[], coil: CoilConfig, runId: string): Vec3[] {
     const vl = Math.hypot(...v); v = [v[0] / vl, v[1] / vl, v[2] / vl];
     const u: Vec3 = [t[1] * v[2] - t[2] * v[1], t[2] * v[0] - t[0] * v[2], t[0] * v[1] - t[1] * v[0]];
     const turns = Math.max(1, Math.round(len / pitch));
+    const dir = cross.has(s) ? -1 : 1;
     const steps = turns * COIL_STEPS;
     for (let i = s === 0 ? 0 : 1; i <= steps; i++) {
-      const f = i / steps, ang = 2 * Math.PI * turns * f;
+      const f = i / steps, ang = dir * 2 * Math.PI * turns * f;
       const c = Math.cos(ang) * radius, sn = Math.sin(ang) * radius;
       out.push([a[0] + d[0] * f + v[0] * c + u[0] * sn, a[1] + d[1] * f + v[1] * c + u[1] * sn, a[2] + d[2] * f + v[2] * c + u[2] * sn]);
     }

@@ -44,6 +44,18 @@ describe('coiled runs (lights wound around a rail)', () => {
     for (let i = 0; i < 300; i++) expect(pos(l, i).every(Number.isFinite)).toBe(true);
   });
 
+  it('winds crossed segments the other way, so a string down a post and back up makes X\'s', () => {
+    // Down a 1 m post and back up it, 2 turns each way, 97 lights: light i going down and light 96 - i coming up are at the same height.
+    const post = (coil: object) => buildLayout(cfg({ radius: 0.1, pitch: 0.5, ...coil }, [[0, 1, 0], [0, 0, 0], [0, 1, 0]], 97));
+    const same = post({}), crossed = post({ cross: [1] });
+    const gap = (l: ReturnType<typeof buildLayout>, i: number) => { const a = pos(l, i), b = pos(l, 96 - i); return Math.hypot(a[0]! - b[0]!, a[2]! - b[2]!); };
+    expect(gap(same, 10)).toBeCloseTo(0, 5); // without it the way back up lies on top of the way down
+    expect(gap(crossed, 6)).toBeCloseTo(0.2, 2); // with it, a quarter turn in, the passes are on opposite sides of the post...
+    expect(gap(crossed, 24)).toBeCloseTo(0, 5); // ...and cross where they meet (every half turn)
+    for (let i = 0; i < 97; i++) { const [x, , z] = pos(crossed, i); expect(Math.hypot(x!, z!)).toBeCloseTo(0.1, 3); }
+    pos(crossed, 96).forEach((v, k) => expect(v).toBeCloseTo(pos(same, 96)[k]!, 5)); // and still end where the path does
+  });
+
   it('rejects nonsense', () => {
     expect(() => buildLayout(cfg({ radius: -1, pitch: 0.2 }))).toThrow(LayoutError);
     expect(() => buildLayout(cfg({ radius: 0.05, pitch: 0 }))).toThrow(LayoutError);

@@ -88,4 +88,13 @@ describe('coiled runs keep their straight segments when points change', () => {
     expect(skip(removePoint(base(), 'r', 3))).toEqual([1]);
     expect(skip(removePoint(base(), 'r', 1))).toEqual([]); // the top and the post join: coiled
   });
+
+  it('crossed (wound the other way) segments move the same way', () => {
+    const crossed = (): LayoutConfig => ({ ...base(), runs: [{ ...base().runs[0]!, coil: { radius: 0.05, pitch: 0.25, cross: [2] } }] });
+    const cross = (l: LayoutConfig) => l.runs[0]!.coil!.cross;
+    expect(cross(reverseRun(crossed(), 'r'))).toEqual([0]);
+    expect(cross(insertPoint(crossed(), 'r', 2))).toEqual([2, 3]);
+    expect(cross(removePoint(crossed(), 'r', 0))).toEqual([1]);
+    expect(cross(removePoint(crossed(), 'r', 2))).toEqual([]); // joined to an ordinary segment: ordinary
+  });
 });
