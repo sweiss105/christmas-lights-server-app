@@ -1,3 +1,5 @@
+import { checkScreen, mapScreen, screenMembers, type ScreenConfig, type ScreenMap } from './screens.js';
+
 /** Physical model of the display: controllers, the runs of pixels wired to them, and named groups. */
 
 export type Vec3 = [number, number, number];
@@ -66,6 +68,8 @@ export interface LayoutConfig {
   controllers: ControllerConfig[];
   runs: RunConfig[];
   groups?: Record<string, GroupConfig>;
+  /** Video screens, keyed by screen id. Each is also a group named "screen:<id>". */
+  screens?: Record<string, ScreenConfig>;
 }
 
 export interface Layout {
@@ -82,6 +86,8 @@ export interface Layout {
   groups: Map<string, Uint8Array>;
   /** Per-pixel weights 0..1 for feathered groups (absent for hard-edged ones). */
   groupWeights: Map<string, Float32Array>;
+  /** Where each light sits on each screen, by screen id. */
+  screens: Map<string, ScreenMap>;
   bounds: { min: Vec3; max: Vec3 };
 }
 
@@ -214,8 +220,8 @@ export function buildLayout(config: LayoutConfig): Layout {
   const all = new Uint8Array(count).fill(1);
   groups.set('all', all);
   for (const [name, g] of Object.entries(config.groups ?? {})) {
-    // "all" and "run:<id>" are made here; a saved group with one of those names would silently replace it.
-    if (name === 'all' || name.startsWith('run:')) throw new LayoutError(`"${name}" can't be used as a group name`);
+    // "all", "run:<id>" and "screen:<id>" are made here; a saved group with one of those names would silently replace it.
+    if (name === 'all' || name.startsWith('run:') || name.startsWith('screen:')) throw new LayoutError(`"${name}" can't be used as a group name`);
     const m = new Uint8Array(count);
     for (const r of g.runs ?? []) {
       const ids = runPixels.get(r);
@@ -242,7 +248,23 @@ export function buildLayout(config: LayoutConfig): Layout {
     groups.set(`run:${id}`, m);
   }
 
-  return { config, count, positions, normalized, mapped, controllerOffset, groups, groupWeights, bounds: { min, max } };
+  // Every screen is also a group named "screen:<id>", feathered like any other group.
+  const screens = new Map<string, ScreenMap>();
+  for (const [id, sc] of Object.entries(config.screens ?? {})) {
+    checkScreen(id, sc);
+    const map = mapScreen(sc, positions, mapped);
+    const m = screenMembers(sc, map, count);
+    const feather = sc.feather ?? 0;
+    if (feather > 0) {
+      const w = featherWeights(m, positions, mapped, feather);
+      for (let i = 0; i < count; i++) if (w[i]! > 0) m[i] = 1;
+      groupWeights.set(`screen:${id}`, w);
+    }
+    screens.set(id, map);
+    groups.set(`screen:${id}`, m);
+  }
+
+  return { config, count, positions, normalized, mapped, controllerOffset, groups, groupWeights, screens, bounds: { min, max } };
 }
 
 /**
