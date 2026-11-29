@@ -20,6 +20,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "fastnoise-lite": "^1.1.1"
+    "fastnoise-lite": "^1.1.1",
+    "jpeg-js": "^0.4.4"
   }
 }

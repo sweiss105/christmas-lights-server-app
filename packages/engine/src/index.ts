@@ -17,3 +17,7 @@ export { paletteColors } from './wled/swatch.js';
 
 /** Wall clock for effects that show the time or date (Scrolling Text's #TIME etc.). */
 export { setWallClock } from './wled/effects/text.js';
+
+/** Video frame packs (small converted copies of videos) and their reader. */
+export { PACK_LIMITS, PackError, buildPack, readPackIndex, type PackHeader } from './video/pack.js';
+export { PackedVideo, type ByteSource, type MediaLibrary, type VideoFrames } from './video/media.js';
