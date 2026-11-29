@@ -24,7 +24,7 @@ const aborted = () => new DOMException('Cancelled', 'AbortError');
 
 /** Wait for the `ok` event on the element, failing on error, timeout or Cancel. */
 function wait(el: HTMLVideoElement, ok: string, signal: AbortSignal, timeoutMs: number, timeoutMsg: string): Promise<void> {
-  return new Promise((resolve, reject) => {
+  return new Promise<boolean>((resolve, reject) => {
     const finish = (fn: () => void) => { clearTimeout(timer); el.removeEventListener(ok, onOk); el.removeEventListener('error', onErr); signal.removeEventListener('abort', onAbort); fn(); };
     const onOk = () => finish(resolve);
     const onErr = () => finish(() => reject(new Error(timeoutMsg)));
@@ -37,16 +37,16 @@ function wait(el: HTMLVideoElement, ok: string, signal: AbortSignal, timeoutMs: 
   });
 }
 
-/** After a seek, give Safari a moment to paint the sought frame. Soft: no frame callback in time just carries on. */
-function nextFrame(el: HTMLVideoElement, signal: AbortSignal): Promise<void> {
+/** After a seek, give Safari a moment to paint the sought frame. Resolves true when a frame was presented, false when none came in time (carry on). */
+function nextFrame(el: HTMLVideoElement, signal: AbortSignal): Promise<boolean> {
   const rvfc = (el as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
-  if (!rvfc) return Promise.resolve();
-  return new Promise((resolve, reject) => {
+  if (!rvfc) return Promise.resolve(false);
+  return new Promise<boolean>((resolve, reject) => {
     const finish = (fn: () => void) => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); fn(); };
     const onAbort = () => finish(() => reject(aborted()));
-    const timer = setTimeout(() => finish(resolve), FRAME_WAIT_MS);
+    const timer = setTimeout(() => finish(() => resolve(false)), FRAME_WAIT_MS);
     signal.addEventListener('abort', onAbort);
-    rvfc.call(el, () => finish(resolve));
+    rvfc.call(el, () => finish(() => resolve(true)));
   });
 }
 
@@ -72,12 +72,19 @@ export async function convertVideo(file: File, o: { quality: 'standard' | 'high'
     if (!ctx) throw new Error("This browser can't convert videos.");
     const times = frameTimes(duration, PACK_LIMITS.fps);
     const jpegs: Uint8Array[] = [];
+    let useFrameWait = true;
     for (let i = 0; i < times.length; i++) {
       if (o.signal.aborted) throw aborted();
       const seeked = wait(video, 'seeked', o.signal, SEEK_TIMEOUT_MS, FAIL_STALLED);
       video.currentTime = Math.min(times[i]!, Math.max(0, duration - 0.001));
-      await seeked;
-      await nextFrame(video, o.signal);
+      // Registered right after the seek starts: the frame may be presented before `seeked` is dispatched.
+      const frameStop = new AbortController();
+      const frame = useFrameWait ? nextFrame(video, AbortSignal.any([o.signal, frameStop.signal])) : Promise.resolve(true);
+      frame.catch(() => {}); // if `seeked` fails first
+      try {
+        await seeked;
+        if (!(await frame)) useFrameWait = false; // never presented (hidden, background tab): stop waiting for every frame
+      } finally { frameStop.abort(); }
       ctx.drawImage(video, 0, 0, size.width, size.height);
       const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
       if (!blob) throw new Error("This browser couldn't make a picture from the video.");
