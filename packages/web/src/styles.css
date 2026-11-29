@@ -954,3 +954,16 @@ h1, h2 { margin: 0; }
   .popover { animation: none; }
   .rail-btn:active { transform: none; }
 }
+
+/* Video uploads: bottom right, above the status bar */
+.upload-tray {
+  position: absolute; right: var(--gap); bottom: calc(64px + var(--gap) * 2); z-index: 70; width: min(320px, calc(100vw - var(--gap) * 2));
+  display: grid; gap: 10px; padding: 12px 14px; border-radius: 14px; font-size: 0.85rem;
+}
+.upload-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.upload-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-text { color: var(--text-2); margin: 2px 0 6px; }
+.upload-row.failed .upload-text { color: var(--warn); }
+.upload-bar { height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
+.upload-bar > div { height: 100%; background: var(--accent); transition: width 160ms linear; }
+.upload-row.failed .upload-bar > div, .upload-row.cancelled .upload-bar > div { background: var(--text-2); }

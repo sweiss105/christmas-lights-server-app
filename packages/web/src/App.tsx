@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { buildLayout, type LayoutConfig } from '@xmas/engine';
 import { api } from './api';
 import { History, type SceneEditor } from './editor';
+import { UploadTray } from './UploadTray';
 import { useDialog } from './Dialog';
 import { useSceneFlow } from './sceneFlow';
 import { appendPoint, setPoint } from './layoutOps';
@@ -56,7 +57,12 @@ const SETUP_RAIL: { title: string; tools: RailTool<SetupTool>[] }[] = [
   ] },
 ];
 
+/** The app, with the video upload tray over every page. */
 export function App() {
+  return <><AppPages /><UploadTray /></>;
+}
+
+function AppPages() {
   const show = useShow();
   const { layout, scenes, status, stage } = show;
   const [route, navigate] = useRoute();

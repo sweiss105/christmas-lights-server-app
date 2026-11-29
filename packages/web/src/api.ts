@@ -96,14 +96,26 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+/** Asking to delete a video that scenes use: `scenes` names them. */
+export class VideoInUseError extends ApiError {
+  constructor(message: string, public scenes: string[]) { super(409, message); }
+}
+
+/** One converted video kept on the server (mirrors the server's VideoInfo). */
+export interface VideoInfo {
+  id: string; name: string; file: string; bytes: number;
+  width: number; height: number; fps: number; frames: number;
+  quality: 'standard' | 'high'; uploadedAt: string;
+}
+
 /** This tab's id, sent with every request so the server can say who made the latest change. */
 export const CLIENT_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: { 'x-client-id': CLIENT_ID, ...(body !== undefined && { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { 'x-client-id': CLIENT_ID, ...(raw !== undefined ? { 'content-type': 'application/octet-stream' } : body !== undefined && { 'content-type': 'application/json' }) },
+    body: raw !== undefined ? (raw as BodyInit) : body === undefined ? undefined : JSON.stringify(body),
     credentials: 'same-origin',
   });
   // Cloudflare Access sends an expired session to its login page; reload to sign in again.
@@ -111,6 +123,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const text = await res.text();
   let data: unknown = undefined;
   try { data = text ? JSON.parse(text) : undefined; } catch { /* not JSON */ }
+  if (res.status === 409 && Array.isArray((data as { scenes?: unknown })?.scenes)) {
+    throw new VideoInUseError((data as { error?: string }).error ?? 'scenes use this video', (data as { scenes: string[] }).scenes);
+  }
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string })?.error ?? `${method} ${path} failed (${res.status})`);
   return data as T;
 }
@@ -187,5 +202,14 @@ export const api = {
   deleteMappingView: (id: string) => call<{ deleted: string }>('DELETE', `/api/mapping/views/${enc(id)}`),
   /** Save a backup now; `reason` starts its file name. */
   backupNow: (reason: string) => call<{ file: string }>('POST', '/api/backups', { reason }),
+  listVideos: () => call<VideoInfo[]>('GET', '/api/videos'),
+  /** Begin an upload of a converted pack of `bytes`; the server says how big each chunk is. */
+  startVideo: (name: string, quality: 'standard' | 'high', bytes: number) => call<{ id: string; chunkBytes: number }>('POST', '/api/videos', { name, quality, bytes }),
+  putVideoChunk: (id: string, n: number, chunk: Uint8Array) => call<{ received: number }>('PUT', `/api/videos/${enc(id)}/chunks/${n}`, undefined, chunk),
+  finishVideo: (id: string) => call<VideoInfo>('POST', `/api/videos/${enc(id)}/finish`),
+  cancelVideo: (id: string) => call<unknown>('DELETE', `/api/videos/${enc(id)}/upload`),
+  renameVideo: (id: string, name: string) => call<VideoInfo>('PATCH', `/api/videos/${enc(id)}`, { name }),
+  /** Throws VideoInUseError (with `scenes`) when scenes use it and `confirm` is false. */
+  deleteVideo: (id: string, confirm = false) => call<{ deleted: string }>('DELETE', `/api/videos/${enc(id)}${confirm ? '?confirm=1' : ''}`),
   setOutput: (o: Partial<{ brightness: number; enabled: boolean; fps: number; transition: number }>) => call<Status['output']>('PATCH', '/api/output', o),
 };
