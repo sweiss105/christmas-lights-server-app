@@ -62,6 +62,8 @@ export interface ShowState {
   house?: HouseConfig;
   /** The scene the porch was running (may differ from the saved copy while Blind edits are pending), so a restart restores it. */
   stage?: SceneConfig;
+  /** When each layer on stage started (epoch ms, by layer id), so videos carry on from where they were after a restart. */
+  stageStarts?: Record<string, number>;
   /** Playlists by name: scenes played in turn. */
   playlists?: Record<string, PlaylistConfig>;
   /** The playlist running now, if any (its position follows from when it started). */

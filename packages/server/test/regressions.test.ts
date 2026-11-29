@@ -130,7 +130,7 @@ describe('scenes that playlists and the schedule use', () => {
     expect(state.playlists!.Evening!.entries.map((e) => e.scene)).toEqual(['Crimson', 'Blue']);
     expect(state.schedule!.run.name).toBe('Crimson');
     // It was on stage: still is, under its new name, and not flagged as edited.
-    expect((await app.server.inject('/api/status')).json().stage).toEqual({ scene: 'Crimson', dirty: false });
+    expect((await app.server.inject('/api/status')).json().stage).toMatchObject({ scene: 'Crimson', dirty: false });
     expect((await app.server.inject('/api/stage')).json().name).toBe('Crimson');
   });
 

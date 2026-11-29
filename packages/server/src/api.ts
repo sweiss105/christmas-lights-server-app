@@ -66,18 +66,23 @@ export async function createApp(opts: AppOptions): Promise<App> {
   // Video frames come from files in the data folder; registerVideos fills this in once the server exists.
   let videos: ReturnType<typeof registerVideos> | undefined;
   const media: MediaLibrary = { video: (id) => videos?.media.video(id) };
+  const now = opts.now ?? Date.now;
   const makeEngine = (layout: Layout) => new Engine(layout, { media });
   let engine = makeEngine(buildLayout(state.layout));
   engine.setOutput({ brightness: state.output.brightness, gamma: state.output.gamma });
+  const output = new OutputLoop(() => engine, state.output.fps);
+  output.onWarn = (m) => server.log.warn(m);
+  /** Layer start times are engine time (seconds since this server started); saved as epoch ms so they survive a restart. */
+  const toEpoch = (t: number) => Math.round(now() + (t - output.now()) * 1000);
+  const fromEpoch = (ms: number) => output.now() + (ms - now()) / 1000;
   if (state.activeScene && state.scenes[state.activeScene]) {
     // Prefer the staged copy, so Blind edits that weren't sent stay pending across a restart.
     const staged = state.stage?.name === state.activeScene ? state.stage : undefined;
-    try { engine.setScene(staged ?? state.scenes[state.activeScene]!); } catch {
-      try { engine.setScene(state.scenes[state.activeScene]!); } catch { state.activeScene = null; }
+    const saved = Object.fromEntries(Object.entries(state.stageStarts ?? {}).filter(([, v]) => Number.isFinite(v)).map(([k, v]) => [k, fromEpoch(v)]));
+    try { engine.setScene(staged ?? state.scenes[state.activeScene]!, { starts: saved }); } catch {
+      try { engine.setScene(state.scenes[state.activeScene]!, { starts: saved }); } catch { state.activeScene = null; }
     }
   }
-  const output = new OutputLoop(() => engine, state.output.fps);
-  output.onWarn = (m) => server.log.warn(m);
   const changeListeners = new Set<() => void>();
   /**
    * An unsaved edit on the porch (Live editing in the web UI): `of` names the scene being edited,
@@ -86,11 +91,22 @@ export async function createApp(opts: AppOptions): Promise<App> {
    * scene.
    */
   let preview: { of: string; base: SceneConfig } | null = null;
+  /** A layout being tried on the porch (the web UI's Setup screen). In memory only: never saved, so a restart brings back the saved layout. */
+  let layoutPreview: LayoutConfig | null = null;
+  /**
+   * Put a scene on stage. `starts` says what happens to the layers' clocks (videos): 'fresh' starts
+   * them over, 'keep' leaves each layer's clock alone, or pass the start times to carry over.
+   */
+  const stage = (scene: SceneConfig, o: { fade?: number; starts: 'fresh' | 'keep' | Record<string, number> }) =>
+    engine.setScene(scene, o.fade === undefined ? { starts: o.starts } : { fade: o.fade, starts: o.starts });
   /** What's on stage as far as saving goes: never an unsaved preview. */
   const storedStage = () => (preview ? preview.base : engine.scene);
   /** Save, recording what's on stage so a restart can bring it back exactly, then tell whoever listens. */
   const persist = async () => {
-    if (state.activeScene) { state.stage = storedStage(); state.lastScene = state.activeScene; } else delete state.stage;
+    if (state.activeScene) {
+      state.stage = storedStage(); state.lastScene = state.activeScene;
+      state.stageStarts = Object.fromEntries(Object.entries(engine.layerStarts()).map(([k, t]) => [k, toEpoch(t)]));
+    } else { delete state.stage; delete state.stageStarts; }
     try { await saveState(opts.statePath, state); } finally {
       for (const l of changeListeners) { try { l(); } catch (e) { server.log.error(e); } }
     }
@@ -152,7 +168,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   server.addHook('onResponse', async (req, reply) => {
     if (req.method === 'GET' || req.method === 'HEAD' || !req.url.startsWith('/api/') || reply.statusCode >= 400) return;
     // Live previews and video chunks (the upload's finish counts) change nothing stored; counting them would make every other tab reload on each slider move.
-    if (req.url.startsWith('/api/stage/preview') || /^\/api\/videos\/[^/]+\/chunks\//.test(req.url)) return;
+    if (req.url.startsWith('/api/stage/preview') || req.url.startsWith('/api/layout/preview') || /^\/api\/videos\/[^/]+\/chunks\//.test(req.url)) return;
     const by = req.headers['x-client-id'];
     rev.n++;
     rev.by = typeof by === 'string' ? by.slice(0, 64) : '';
@@ -170,7 +186,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
   server.get('/api/status', async () => ({
     scene: state.activeScene,
     // `preview` names the scene whose unsaved edits the porch is showing (Live editing), if any.
-    stage: { scene: state.activeScene, dirty: stageDirty(), ...(preview && { preview: preview.of }) },
+    stage: { scene: state.activeScene, dirty: stageDirty(), ...(preview && { preview: preview.of }), starts: engine.layerStarts() },
+    layoutPreview: layoutPreview !== null,
     playlist: playlistStatus(),
     schedule: scheduleStatus(),
     pixels: engine.layout.count,
@@ -195,19 +212,56 @@ export async function createApp(opts: AppOptions): Promise<App> {
     let next: Engine;
     try { next = makeEngine(buildLayout(req.body)); } catch (e) { throw e instanceof LayoutError ? bad(e) : bad(e); }
     next.setOutput(engine.output);
+    const starts = engine.layerStarts(); // videos keep playing through a layout save
     // Keep the current scene if it still fits the new layout (its groups may have gone).
     if (state.activeScene) {
       // Keep what's on stage (Blind edits stay pending); fall back to the saved copy if it doesn't fit.
-      try { next.setScene(storedStage()); } catch {
-        try { next.setScene(state.scenes[state.activeScene]!); } catch { state.activeScene = null; }
+      try { next.setScene(storedStage(), { starts }); } catch {
+        try { next.setScene(state.scenes[state.activeScene]!, { starts }); } catch { state.activeScene = null; }
       }
     }
     engine = next;
+    layoutPreview = null;
     preview = null; // an unsaved preview may no longer fit; the stored stage came across instead
     mapping.stop(); // pixel codes follow the layout, so a running sequence would no longer match it
     state.layout = req.body;
     await persist();
     return { pixels: engine.layout.count, groups: [...engine.layout.groups.keys()] };
+  });
+
+  /** Swap in an engine for `cfg` with the scene on stage and its start times carried over; throws 400 (engine unchanged) if it doesn't fit. */
+  const swapLayout = (cfg: LayoutConfig) => {
+    let next: Engine;
+    try { next = makeEngine(buildLayout(cfg)); } catch (e) { throw bad(e); }
+    next.setOutput(engine.output);
+    try { next.setScene(engine.scene, { starts: engine.layerStarts() }); } catch (e) { throw bad(e); }
+    engine = next;
+    mapping.stop(); // pixel codes follow the layout, so a running sequence would no longer match it
+  };
+
+  /** Try an unsaved layout on the porch (Setup's live preview). Nothing is saved; videos keep playing. */
+  server.post<{ Body: LayoutConfig }>('/api/layout/preview', async (req) => {
+    swapLayout(req.body);
+    layoutPreview = req.body;
+    return { pixels: engine.layout.count };
+  });
+
+  /** End a layout preview: the saved layout comes back. */
+  server.delete('/api/layout/preview', async () => {
+    if (layoutPreview) {
+      swapLayout(state.layout);
+      layoutPreview = null;
+    }
+    return { pixels: engine.layout.count };
+  });
+
+  /** Start the clips on stage over: one layer, or all of them. */
+  server.post<{ Body: { layer?: string } }>('/api/stage/restart', async (req) => {
+    const layer = req.body?.layer;
+    if (layer !== undefined && !engine.scene.layers.some((l) => l.id === layer && l.enabled !== false)) throw new HttpError(404, 'no such layer on stage');
+    engine.restartLayers(layer === undefined ? undefined : [layer], output.now());
+    await persist();
+    return { starts: engine.layerStarts() };
   });
 
   server.get('/api/groups', async () => [...engine.layout.groups.entries()].map(([name, m]) => ({ name, pixels: m.reduce((a, b) => a + b, 0) })));
@@ -257,10 +311,10 @@ export async function createApp(opts: AppOptions): Promise<App> {
     state.scenes[valid.name] = valid;
     if (preview?.of === valid.name && (apply === 'true' || JSON.stringify(engine.scene) === JSON.stringify(valid))) {
       // Saving the scene whose unsaved edits are on the porch: the stored scene is now on stage.
-      engine.setScene(valid);
+      stage(valid, { starts: 'keep' });
       state.activeScene = valid.name;
       preview = null;
-    } else if (apply === 'true' && state.activeScene === valid.name && !preview) engine.setScene(valid); // Live edit
+    } else if (apply === 'true' && state.activeScene === valid.name && !preview) stage(valid, { starts: 'keep' }); // Live edit
     await persist();
     return valid;
   });
@@ -305,7 +359,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   const go = async (name: string) => {
     const s = Object.hasOwn(state.scenes, name) ? state.scenes[name] : undefined;
     if (!s) throw new HttpError(404, 'no such scene');
-    try { engine.setScene(s, { fade: fadeSeconds() }); } catch (e) { throw bad(e); }
+    try { stage(s, { fade: fadeSeconds(), starts: 'fresh' }); } catch (e) { throw bad(e); }
     preview = null; // Go always puts the stored scene on stage
     state.activeScene = s.name;
     delete state.playing; // a manual Go takes over from a playlist
@@ -314,7 +368,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   server.post<{ Params: { name: string } }>('/api/scenes/:name/activate', async (req) => { await go(req.params.name); return { active: req.params.name }; });
 
   const blackout = async () => {
-    engine.setScene({ name: 'Blackout', layers: [] }, { fade: fadeSeconds() });
+    stage({ name: 'Blackout', layers: [] }, { fade: fadeSeconds(), starts: 'fresh' });
     preview = null;
     state.activeScene = null;
     delete state.playing;
@@ -342,14 +396,14 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (storedValid && JSON.stringify(storedValid) === JSON.stringify(valid)) {
       // The stored version: no longer a preview.
       const unchanged = !preview && state.activeScene === name && JSON.stringify(engine.scene) === JSON.stringify(valid);
-      if (!unchanged) engine.setScene(stored!, fade);
+      if (!unchanged) stage(stored!, { ...fade, starts: 'keep' });
       preview = null;
       state.activeScene = name;
       await persist();
       return { stage: engine.scene, preview: null };
     }
     const base = preview ? preview.base : engine.scene;
-    engine.setScene(valid, fade);
+    stage(valid, { ...fade, starts: 'keep' });
     preview = { of: name, base };
     return { stage: engine.scene, preview: name };
   });
@@ -359,13 +413,12 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (preview) {
       const { base } = preview;
       preview = null;
-      try { engine.setScene(base, { fade: fadeSeconds() }); } catch { /* keep what's showing */ }
+      try { stage(base, { fade: fadeSeconds(), starts: 'keep' }); } catch { /* keep what's showing */ }
     }
     return { preview: null };
   });
 
   // ---- playlists ---------------------------------------------------------------
-  const now = opts.now ?? Date.now;
   const playlistStatus = () => {
     const pl = state.playing && state.playlists?.[state.playing.playlist];
     if (!pl || !state.playing) return null;
@@ -421,7 +474,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (!scene) return; // deleted since; skip
     // Each entry can set its own fade in (like a WLED playlist step's transition); else the app's.
     const fade = state.playlists?.[st.name]?.entries[st.index]?.fade;
-    try { engine.setScene(scene, { fade: fade ?? fadeSeconds() }); } catch { return; }
+    try { stage(scene, { fade: fade ?? fadeSeconds(), starts: 'fresh' }); } catch { return; }
     preview = null;
     state.activeScene = scene.name;
     await persist();
@@ -491,7 +544,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
       try {
         if (s.run.kind === 'playlist' && state.playlists?.[s.run.name]) await startPlaylist(s.run.name);
         else if (s.run.kind === 'scene' && state.scenes[s.run.name]) {
-          engine.setScene(state.scenes[s.run.name]!, { fade: fadeSeconds() });
+          stage(state.scenes[s.run.name]!, { fade: fadeSeconds(), starts: 'fresh' });
           preview = null;
           state.activeScene = s.run.name;
           delete state.playing;
@@ -552,6 +605,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     if (staged) { try { next.setScene(staged); } catch { state.activeScene = null; } }
     engine = next;
     preview = null;
+    layoutPreview = null;
     mapping.stop();
     setInWindow(undefined);
     await persist();
