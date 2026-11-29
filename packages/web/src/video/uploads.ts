@@ -90,6 +90,7 @@ export class UploadQueue {
         await this.putChunk(start.id, c, chunk, signal);
         this.set(key, { progress: (c + 1) / count });
       }
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       await this.deps.api.finishVideo(start.id);
       this.set(key, { stage: 'done', progress: 1 });
     } catch (e) {

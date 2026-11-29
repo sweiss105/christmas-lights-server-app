@@ -101,6 +101,17 @@ describe('UploadQueue', () => {
     expect(q.busy).toBe(false);
   });
 
+  it('cancel during the last chunk is honoured: no finish, upload cancelled', async () => {
+    let q!: UploadQueue; let key = '';
+    const api = fakeApi({ putVideoChunk: vi.fn(async () => { q.cancel(key); return { received: 1 }; }) });
+    q = new UploadQueue({ convert: packOf(100), api });
+    key = q.add(file(), 'standard');
+    await settle(q, key);
+    expect(q.items[0]!.stage).toBe('cancelled');
+    expect(api.finishVideo).not.toHaveBeenCalled();
+    expect(api.cancelVideo).toHaveBeenCalledWith('v1');
+  });
+
   it('dismiss removes finished items only', async () => {
     const q = new UploadQueue({ convert: packOf(10), api: fakeApi() });
     const key = q.add(file(), 'standard');

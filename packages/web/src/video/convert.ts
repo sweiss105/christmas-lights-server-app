@@ -16,17 +16,35 @@ export function frameTimes(durationS: number, fps: number): number[] {
 }
 
 const FAIL_LOAD = "This browser can't play this video file. Try saving it as MP4 (H.264).";
+const FAIL_STALLED = 'The video stopped converting part-way. Try again, or save it as MP4 (H.264) first.';
+const LOAD_TIMEOUT_MS = 15_000;
+const SEEK_TIMEOUT_MS = 10_000;
 const aborted = () => new DOMException('Cancelled', 'AbortError');
 
-function once(el: HTMLVideoElement, ok: string, signal: AbortSignal): Promise<void> {
+/** Wait for the `ok` event on the element, failing on error, timeout or Cancel. */
+function wait(el: HTMLVideoElement, ok: string, signal: AbortSignal, timeoutMs: number, timeoutMsg: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const done = () => { el.removeEventListener(ok, onOk); el.removeEventListener('error', onErr); signal.removeEventListener('abort', onAbort); };
-    const onOk = () => { done(); resolve(); };
-    const onErr = () => { done(); reject(new Error(FAIL_LOAD)); };
-    const onAbort = () => { done(); reject(aborted()); };
+    const finish = (fn: () => void) => { clearTimeout(timer); el.removeEventListener(ok, onOk); el.removeEventListener('error', onErr); signal.removeEventListener('abort', onAbort); fn(); };
+    const onOk = () => finish(resolve);
+    const onErr = () => finish(() => reject(new Error(timeoutMsg)));
+    const onAbort = () => finish(() => reject(aborted()));
+    const timer = setTimeout(() => finish(() => reject(new Error(timeoutMsg))), timeoutMs);
+    if (signal.aborted) { onAbort(); return; }
     el.addEventListener(ok, onOk);
     el.addEventListener('error', onErr);
     signal.addEventListener('abort', onAbort);
+  });
+}
+
+/** After a seek, let Safari paint the sought frame (where the browser can tell us when). */
+function nextFrame(el: HTMLVideoElement, signal: AbortSignal): Promise<void> {
+  const rvfc = (el as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
+  if (!rvfc) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); reject(new Error(FAIL_STALLED)); }, SEEK_TIMEOUT_MS);
+    const onAbort = () => { clearTimeout(timer); reject(aborted()); };
+    signal.addEventListener('abort', onAbort);
+    rvfc.call(el, () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); resolve(); });
   });
 }
 
@@ -35,8 +53,11 @@ export async function convertVideo(file: File, o: { quality: 'standard' | 'high'
   const url = URL.createObjectURL(file);
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true; video.preload = 'auto';
+  // In the page (but invisible): Safari may not load or paint a video that is not.
+  video.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+  document.body.appendChild(video);
   try {
-    const loaded = once(video, 'loadeddata', o.signal);
+    const loaded = wait(video, 'loadeddata', o.signal, LOAD_TIMEOUT_MS, FAIL_LOAD);
     video.src = url;
     await loaded;
     const { videoWidth, videoHeight, duration } = video;
@@ -51,9 +72,12 @@ export async function convertVideo(file: File, o: { quality: 'standard' | 'high'
     const jpegs: Uint8Array[] = [];
     for (let i = 0; i < times.length; i++) {
       if (o.signal.aborted) throw aborted();
-      const seeked = once(video, 'seeked', o.signal);
+      const seeked = wait(video, 'seeked', o.signal, SEEK_TIMEOUT_MS, FAIL_STALLED);
+      const frame = nextFrame(video, o.signal);
+      frame.catch(() => {}); // reported through the awaits below
       video.currentTime = Math.min(times[i]!, Math.max(0, duration - 0.001));
       await seeked;
+      await frame;
       ctx.drawImage(video, 0, 0, size.width, size.height);
       const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
       if (!blob) throw new Error("This browser couldn't make a picture from the video.");
@@ -62,7 +86,7 @@ export async function convertVideo(file: File, o: { quality: 'standard' | 'high'
     }
     return buildPack({ width: size.width, height: size.height, fps: PACK_LIMITS.fps, frames: jpegs.length }, jpegs);
   } finally {
-    video.removeAttribute('src'); video.load();
+    video.removeAttribute('src'); video.load(); video.remove();
     URL.revokeObjectURL(url);
   }
 }
