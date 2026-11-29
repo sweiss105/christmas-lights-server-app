@@ -24,7 +24,7 @@ const aborted = () => new DOMException('Cancelled', 'AbortError');
 
 /** Wait for the `ok` event on the element, failing on error, timeout or Cancel. */
 function wait(el: HTMLVideoElement, ok: string, signal: AbortSignal, timeoutMs: number, timeoutMsg: string): Promise<void> {
-  return new Promise<boolean>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const finish = (fn: () => void) => { clearTimeout(timer); el.removeEventListener(ok, onOk); el.removeEventListener('error', onErr); signal.removeEventListener('abort', onAbort); fn(); };
     const onOk = () => finish(resolve);
     const onErr = () => finish(() => reject(new Error(timeoutMsg)));
