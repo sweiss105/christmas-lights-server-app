@@ -204,6 +204,13 @@ export function ParamControl({ spec, value, params, onChange, onEnd, show, onPat
             placeholder="Empty shows the time" onChange={(e) => onChange(e.target.value, true)} onBlur={onEnd} />
         </Field>
       );
+    case 'screen':
+    case 'video': // placeholder until the real pickers arrive
+      return (
+        <Field label={spec.label}>
+          <input className="text" type="text" value={value as string} spellCheck={false} onChange={(e) => onChange(e.target.value, true)} onBlur={onEnd} />
+        </Field>
+      );
     case 'boolean':
       return (
         <div className="field toggle-field">

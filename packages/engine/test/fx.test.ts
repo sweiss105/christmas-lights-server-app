@@ -1,3 +1,4 @@
+import { testCtx } from './ctx.js';
 import { describe, expect, it } from 'vitest';
 import { buildLayout, Engine, EFFECTS, resolveParams, type LayoutConfig } from '../src/index.js';
 import { PALETTES, paletteFor, samplePalette } from '../src/fx/palettes.js';
@@ -136,7 +137,7 @@ describe('every effect in the catalogue', () => {
   it.each(ids)('%s: stays in range, is deterministic for a given t (even when started late) and renders fast', (id) => {
     const fx = EFFECTS[id]!;
     const p = resolveParams(fx, {});
-    const a = fx.create(p, l), b = fx.create(p, l);
+    const a = fx.create(p, l, testCtx), b = fx.create(p, l);
     const outA = new Float32Array(l.count * 3), outB = new Float32Array(l.count * 3);
     for (let k = 0; k <= 120; k++) a(k / 40, outA); // frame numbers, so the last t is exactly 3
     b(3, outB);
@@ -148,7 +149,7 @@ describe('every effect in the catalogue', () => {
     expect([...outB]).toEqual([...outA]);
     // Budget: 1100 pixels (the porch) must render well inside a 25 ms frame.
     const big = buildLayout({ controllers: [{ id: 'a', name: 'A', host: 'x', pixelCount: 1100 }], runs: [{ id: 'r', controller: 'a', start: 0, count: 1100, points: [[0, 0, 0], [20, 0, 0], [20, 5, 0]] }] });
-    const r = fx.create(p, big), out = new Float32Array(1100 * 3);
+    const r = fx.create(p, big, testCtx), out = new Float32Array(1100 * 3);
     r(10, out);
     const t0 = performance.now();
     for (let k = 0; k < 20; k++) r(10 + k / 40, out);
