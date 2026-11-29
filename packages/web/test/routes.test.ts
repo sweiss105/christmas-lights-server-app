@@ -39,6 +39,8 @@ describe('mode light', () => {
     expect(modeLight('create', 'blind')).toEqual({ tone: 'blue', label: 'Create · Blind' });
     expect(modeLight('create', 'live')).toEqual({ tone: 'red', label: 'Create · Live' });
     expect(modeLight('setup', 'live')).toEqual({ tone: 'grey', label: 'Setup' });
+    expect(modeLight('setup', 'live', true)).toEqual({ tone: 'red', label: 'Setup · Live' });
+    expect(modeLight('setup', 'blind', true)).toEqual({ tone: 'grey', label: 'Setup' });
     expect(modeLight('watch', 'blind').tone).toBe('green');
   });
 });

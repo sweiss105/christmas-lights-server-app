@@ -13,8 +13,8 @@ import type { Show } from './useShow';
 // ---- the mode light and the page switch -----------------------------------------------------------
 
 /** The light at the top left: its colour and name say which mode the app is in. */
-export function ModeLight({ page, mode, compact }: { page: Page; mode: EditMode; compact?: boolean }) {
-  const { tone, label } = modeLight(page, mode);
+export function ModeLight({ page, mode, compact, setupLive }: { page: Page; mode: EditMode; compact?: boolean; setupLive?: boolean }) {
+  const { tone, label } = modeLight(page, mode, setupLive);
   return (
     <span className={`mode-light tone-${tone}`} role="status" aria-label={`Mode: ${label}`} title={`Mode: ${label}`} data-tone={tone}>
       <span className="mode-dot" aria-hidden />

@@ -10,8 +10,12 @@ import { HouseModel } from './HouseModel';
 import { fitPoints, framingKey, shouldReframe, viewPoints, VIEW_ANGLES, type Box, type HouseBounds, type View } from './cameraFit';
 import { clusterLights, glowColors } from './glow';
 import { createGlowUniforms, type GlowUniforms } from './glowMaterial';
+import { screenLightColors } from './screenOps';
 
 export type CameraPreset = View;
+
+/** Where the 3D view's camera stands and the point it turns around (metres). */
+export interface CameraView { position: Vec3; target: Vec3 }
 
 interface PreviewProps {
   layout: LayoutConfig;
@@ -36,6 +40,10 @@ interface PreviewProps {
   diagnostic?: boolean;
   /** Rings at these positions (xyz) in these colours (rgb 0..1), e.g. measured lights. */
   markers?: { positions: Float32Array; colors: Float32Array } | null;
+  /** Show this screen's lights (see screenLightColors) instead of the scene. */
+  screenLights?: string | null;
+  /** Receives a function that says where the camera is now. */
+  onCamera?: (get: (() => CameraView) | null) => void;
 }
 
 export interface LayoutEdit {
@@ -50,13 +58,14 @@ const BACKGROUND = '#06080d';
 const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The 3D preview: the porch's pixels, rendered in the browser by the same engine as the porch. */
-export function Preview({ layout, scene, clock, preset, leftInset = 0, rightInset = 0, topInset = 0, bottomInset = 0, house, layoutEdit, selection, onProjector, diagnostic, markers }: PreviewProps) {
+export function Preview({ layout, scene, clock, preset, leftInset = 0, rightInset = 0, topInset = 0, bottomInset = 0, house, layoutEdit, selection, onProjector, diagnostic, markers, screenLights, onCamera }: PreviewProps) {
   const built = useMemo(() => buildLayout(layout), [layout]);
   const diag = useMemo(() => (layoutEdit ? { config: layout, selected: layoutEdit.selected } : diagnostic ? { config: layout, selected: null } : null), [layoutEdit, diagnostic, layout]);
+  const fixed = useMemo(() => (screenLights && !diag ? screenLightColors(built, screenLights) : null), [built, screenLights, diag]);
   const glow = useMemo(createGlowUniforms, []);
-  // The lights' spill on the house: only on a shown house, and not with diagnostic colours (layout mode, mapping review).
+  // The lights' spill on the house: only on a shown house, and not with fixed colours (layout mode, mapping review, a screen's lights).
   const showHouse = !!house?.parts.some((p) => p.visible);
-  const glowStrength = showHouse && !diag ? (house?.glow ?? 1) : 0;
+  const glowStrength = showHouse && !diag && !fixed ? (house?.glow ?? 1) : 0;
   const [houseBounds, setHouseBounds] = useState<HouseBounds | null>(null);
   const insets = useMemo(() => ({ left: leftInset, right: rightInset, top: topInset, bottom: bottomInset }), [leftInset, rightInset, topInset, bottomInset]);
   return (
@@ -74,12 +83,13 @@ export function Preview({ layout, scene, clock, preset, leftInset = 0, rightInse
       {!showHouse && <Ground layout={built} />}
       {house && <HouseModel house={house} glow={glow} onBounds={setHouseBounds} onPick={layoutEdit?.drawing ? layoutEdit.onAddPoint : undefined} />}
       <Wires layout={layout} />
-      <Pixels layout={built} scene={scene} clock={clock} glow={glow} glowStrength={glowStrength} diagnostic={diag} />
+      <Pixels layout={built} scene={scene} clock={clock} glow={glow} glowStrength={glowStrength} diagnostic={diag} fixed={fixed} />
       {markers && <Markers markers={markers} />}
       {layoutEdit && <LayoutTools layout={layout} edit={layoutEdit} />}
       {selection && <SelectionHighlight layout={built} selection={selection} />}
       {onProjector && <Projector layout={built} onProjector={onProjector} />}
       <Camera layout={built} preset={preset} insets={insets} house={showHouse ? houseBounds : null} />
+      {onCamera && <CameraProbe onCamera={onCamera} />}
       <ViewOffset {...insets} />
     </Canvas>
   );
@@ -204,9 +214,11 @@ const LIGHTS_RENDER_ORDER = 10;
 /** How bright the spill is at strength 1 (the house setting), tuned by eye on a night view. */
 const GLOW_GAIN = 1.07; // two-thirds of the first tuning (1.6), at the owner's request
 
-function Pixels({ layout, scene, clock, glow, glowStrength, diagnostic }: {
+function Pixels({ layout, scene, clock, glow, glowStrength, diagnostic, fixed }: {
   layout: Layout; scene: SceneConfig | null; clock: ServerClock; glow: GlowUniforms; glowStrength: number;
   diagnostic: { config: LayoutConfig; selected: string | null } | null;
+  /** Colours per light (RGB by light index) shown instead of the scene. */
+  fixed: Float32Array | null;
 }) {
   const { geometry, colors, index, clusters } = useMemo(() => {
     const idx: number[] = [];
@@ -242,17 +254,19 @@ function Pixels({ layout, scene, clock, glow, glowStrength, diagnostic }: {
   const size = useThree((s) => s.size);
   const dpr = useThree((s) => s.viewport.dpr);
 
+  const still = !!diagnostic || !!fixed;
   useEffect(() => {
-    if (!diagnostic) return;
-    diagnosticColors(layout, diagnostic.config, diagnostic.selected, index, colors);
+    if (diagnostic) diagnosticColors(layout, diagnostic.config, diagnostic.selected, index, colors);
+    else if (fixed) for (let j = 0; j < index.length; j++) colors.set(fixed.subarray(index[j]! * 3, index[j]! * 3 + 3), j * 3);
+    else return;
     (geometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
-  }, [diagnostic, layout, index, colors, geometry]);
+  }, [diagnostic, fixed, layout, index, colors, geometry]);
 
   useFrame(({ camera }) => {
     const fov = (camera as THREE.PerspectiveCamera).fov ?? 40;
     material.uniforms.uScale!.value = (size.height * dpr) / (2 * Math.tan((fov * Math.PI) / 360));
-    glow.uGlowStrength.value = diagnostic ? 0 : glowStrength * GLOW_GAIN;
-    if (diagnostic) return;
+    glow.uGlowStrength.value = still ? 0 : glowStrength * GLOW_GAIN;
+    if (still) return;
     const frame = engine.render(clock.now());
     for (let j = 0; j < index.length; j++) {
       const i = index[j]! * 3, o = j * 3;
@@ -356,6 +370,21 @@ function Camera({ layout, preset, insets, house }: { layout: Layout; preset: { n
       maxPolarAngle={Math.PI / 2 - 0.02}
     />
   );
+}
+
+/** Hands the app a function that reads where the camera stands and what it turns around. */
+function CameraProbe({ onCamera }: { onCamera: (get: (() => CameraView) | null) => void }) {
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls) as unknown as CameraControls | null;
+  useEffect(() => {
+    const t = new THREE.Vector3();
+    onCamera(() => {
+      if (controls) controls.getTarget(t); else t.set(0, 0, 0);
+      return { position: [camera.position.x, camera.position.y, camera.position.z], target: [t.x, t.y, t.z] };
+    });
+    return () => onCamera(null);
+  }, [camera, controls, onCamera]);
+  return null;
 }
 
 // ---- layout mode: point handles and drawing --------------------------------------------------

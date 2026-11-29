@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildLayout, type LayoutConfig, type SceneConfig, type Vec3 } from '@xmas/engine';
-import { addLights, addScreen, faceViewpoint, removeLights, removeScreen, scenesAfterScreenRemoved, updateScreen } from '../src/screenOps.js';
+import { addLights, addScreen, faceViewpoint, removeLights, removeScreen, scenesAfterScreenRemoved, screenLightColors, updateScreen } from '../src/screenOps.js';
 
 const layout = (): LayoutConfig => ({
   controllers: [{ id: 'porch', name: 'Porch', host: '10.0.0.5', pixelCount: 50 }],
@@ -72,5 +72,22 @@ describe('screen operations', () => {
     let { layout: l } = addScreen(layout(), 'S', at);
     l = addLights(l, 'screen1', [10_000]);
     expect(() => buildLayout(l)).not.toThrow();
+  });
+
+  it('colours a screen’s lights: covered dim white, added green, removed red, the rest dark', () => {
+    let { layout: l } = addScreen(layout(), 'S', at); // covers x 1..3 m: lights ~10..29
+    l = removeLights(addLights(l, 'screen1', [45]), 'screen1', [20]);
+    const built = buildLayout(l);
+    const c = screenLightColors(built, 'screen1');
+    const rgb = (i: number) => [...c.subarray(i * 3, i * 3 + 3)];
+    expect(c.length).toBe(built.count * 3);
+    rgb(15).forEach((n) => expect(n).toBeCloseTo(0.35));
+    [[45, [0.2, 1, 0.3]], [20, [1, 0.25, 0.2]]].forEach(([i, want]) => rgb(i as number).forEach((n, k) => expect(n).toBeCloseTo((want as number[])[k]!)));
+    expect(rgb(0)).toEqual([0, 0, 0]);
+    // Manual: only the picked lights count, so covered ones aren't lit.
+    const manual = screenLightColors(buildLayout(updateScreen(l, 'screen1', { lights: { ...l.screens!.screen1!.lights, mode: 'manual' } })), 'screen1');
+    expect([...manual.subarray(15 * 3, 15 * 3 + 3)]).toEqual([0, 0, 0]);
+    expect(manual[45 * 3 + 1]).toBeCloseTo(1);
+    expect(screenLightColors(built, 'nope').every((n) => n === 0)).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import type { LayoutConfig, SceneConfig, ScreenConfig, Vec3 } from '@xmas/engine';
+import type { Layout, LayoutConfig, SceneConfig, ScreenConfig, Vec3 } from '@xmas/engine';
 
 /** Pure screen edits for the layout editor. Each returns a new value. */
 
@@ -81,4 +81,24 @@ export function removeLights(l: LayoutConfig, id: string, pixels: Iterable<numbe
   if (!s) return l;
   const px = new Set(pixels);
   return withLists(l, id, sortedUnique((s.lights.add ?? []).filter((i) => !px.has(i))), sortedUnique([...(s.lights.remove ?? []), ...px]));
+}
+
+/**
+ * Colours that show a screen's lights in the 3D view, RGB per light: the lights it covers dim white,
+ * lights added by hand green, lights taken off by hand red, the rest dark. Covered lights only count
+ * in "Lights it covers" mode.
+ */
+export function screenLightColors(layout: Layout, id: string): Float32Array {
+  const out = new Float32Array(layout.count * 3);
+  const s = layout.config.screens?.[id];
+  const map = layout.screens.get(id);
+  if (!s || !map) return out;
+  const paint = (i: number, r: number, g: number, b: number) => {
+    if (!Number.isInteger(i) || i < 0 || i >= layout.count) return;
+    out[i * 3] = r; out[i * 3 + 1] = g; out[i * 3 + 2] = b;
+  };
+  if (s.lights.mode === 'covered') for (let i = 0; i < layout.count; i++) if (map.covered[i]) paint(i, 0.35, 0.35, 0.35);
+  for (const i of s.lights.add ?? []) paint(i, 0.2, 1, 0.3);
+  for (const i of s.lights.remove ?? []) paint(i, 1, 0.25, 0.2);
+  return out;
 }

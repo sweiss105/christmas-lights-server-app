@@ -62,8 +62,13 @@ export interface ScheduleStatus extends Schedule { active: boolean; nextOn: numb
 
 export interface Status {
   scene: string | null;
-  /** `preview` names the scene whose unsaved edits are on the porch (Live editing), when there is one. */
-  stage: { scene: string | null; dirty: boolean; preview?: string };
+  /**
+   * `preview` names the scene whose unsaved edits are on the porch (Live editing), when there is one.
+   * `starts` is when each layer's clip started (layer id → effect time in seconds).
+   */
+  stage: { scene: string | null; dirty: boolean; preview?: string; starts?: Record<string, number> };
+  /** The porch shows an unsaved layout (Setup's Live while placing screens). */
+  layoutPreview?: boolean;
   playlist: { name: string; index: number; scene: string | null; nextAt: number | null } | null;
   schedule: ScheduleStatus | null;
   pixels: number;
@@ -160,7 +165,17 @@ export const api = {
   deletePalette: (name: string) => call<{ deleted: string }>('DELETE', `/api/palettes/${enc(name)}`),
   /** Flash one run on the porch (only visible while streaming); run null cancels. */
   identify: (run: string | null, seconds = 5) => call<{ run: string | null; streaming?: boolean }>('POST', '/api/identify', { run, seconds }),
+  /** Saving also ends a layout preview. */
   saveLayout: (l: LayoutConfig) => call<{ pixels: number; groups: string[] }>('PUT', '/api/layout', l),
+  /**
+   * Live in Setup: show an unsaved layout on the porch. Nothing is stored and videos keep playing. The
+   * server leaves its change count alone, so other tabs don't reload on every move.
+   */
+  previewLayout: (l: LayoutConfig) => call<{ pixels: number }>('POST', '/api/layout/preview', l),
+  /** End a layout preview: the saved layout comes back on the porch. */
+  endLayoutPreview: () => call<{ pixels: number }>('DELETE', '/api/layout/preview'),
+  /** Start the clips on stage over: one layer (by id), or all of them. */
+  restartVideo: (layer?: string) => call<{ starts: Record<string, number> }>('POST', '/api/stage/restart', layer === undefined ? {} : { layer }),
   house: () => call<House>('GET', '/api/house'),
   setHouse: (h: Partial<Omit<House, 'parts'>>) => call<House>('PATCH', '/api/house', h),
   uploadHousePart: async (file: Blob, name: string) => {
