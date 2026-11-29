@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, utimes, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, utimes, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import jpeg from 'jpeg-js';
@@ -179,10 +179,10 @@ describe('video storage and upload', () => {
   });
 
   it('a listed video whose file is missing is undefined, and /api/frame still answers', async () => {
-    const { app, state, videos } = await makeApp({ Movie: { name: 'Movie', layers: [{ id: 'l', effect: 'video', params: { video: 'x' } }] } });
+    const { app, state, videos } = await makeApp({ Movie: { name: 'Movie', layers: [{ id: 'l', effect: 'video', params: { video: '11111111-2222-4333-8444-555555555555' } }] } });
     await mkdir(videos, { recursive: true });
-    state.videos = { x: { id: 'x', name: 'X', file: 'video-x.xvf', bytes: 1, width: 4, height: 2, fps: 30, frames: 2, quality: 'standard', uploadedAt: '' } };
-    expect(mediaOf(app).video('x')).toBeUndefined();
+    state.videos = { '11111111-2222-4333-8444-555555555555': { id: '11111111-2222-4333-8444-555555555555', name: 'X', file: 'video-11111111-2222-4333-8444-555555555555.xvf', bytes: 1, width: 4, height: 2, fps: 30, frames: 2, quality: 'standard', uploadedAt: '' } };
+    expect(mediaOf(app).video('11111111-2222-4333-8444-555555555555')).toBeUndefined();
     expect(mediaOf(app).video('not-listed')).toBeUndefined();
     await app.server.inject({ method: 'POST', url: '/api/scenes/Movie/activate' });
     expect((await app.server.inject('/api/frame')).statusCode).toBe(200);
@@ -192,13 +192,13 @@ describe('video storage and upload', () => {
     const { app, state, videos } = await makeApp();
     const p = pack();
     await mkdir(videos, { recursive: true });
-    const entry = (): VideoInfo => ({ id: 'x', name: 'X', file: 'video-x.xvf', bytes: p.length, width: 4, height: 2, fps: 30, frames: 2, quality: 'standard', uploadedAt: '' });
-    state.videos = { x: entry() };
-    expect(mediaOf(app).video('x')).toBeUndefined();
-    await writeFile(join(videos, 'video-x.xvf'), p); // file appears, entry unchanged: still the remembered miss
-    expect(mediaOf(app).video('x')).toBeUndefined();
-    state.videos = { x: entry() }; // a new entry (finish or restore) is looked at again
-    expect(mediaOf(app).video('x')).toBeDefined();
+    const entry = (): VideoInfo => ({ id: '11111111-2222-4333-8444-555555555555', name: 'X', file: 'video-11111111-2222-4333-8444-555555555555.xvf', bytes: p.length, width: 4, height: 2, fps: 30, frames: 2, quality: 'standard', uploadedAt: '' });
+    state.videos = { '11111111-2222-4333-8444-555555555555': entry() };
+    expect(mediaOf(app).video('11111111-2222-4333-8444-555555555555')).toBeUndefined();
+    await writeFile(join(videos, 'video-11111111-2222-4333-8444-555555555555.xvf'), p); // file appears, entry unchanged: still the remembered miss
+    expect(mediaOf(app).video('11111111-2222-4333-8444-555555555555')).toBeUndefined();
+    state.videos = { '11111111-2222-4333-8444-555555555555': entry() }; // a new entry (finish or restore) is looked at again
+    expect(mediaOf(app).video('11111111-2222-4333-8444-555555555555')).toBeDefined();
   });
 
   it('a copy held by an effect fails its reads once the video is deleted', async () => {
@@ -217,5 +217,23 @@ describe('video storage and upload', () => {
     const id = await upload(app, pack(), 'B');
     await finish(app, id);
     expect((await app.server.inject({ method: 'PATCH', url: `/api/videos/${id}`, payload: { name: ' New ' } })).json().name).toBe('New');
+  });
+
+  it('a restore with a hostile file name never reaches outside the videos folder', async () => {
+    const { app, state, dir } = await makeApp();
+    const id = '99999999-2222-4333-8444-555555555555';
+    const outside = join(dir, 'secret.txt');
+    await writeFile(outside, 'keep me');
+    const hostile = { id, name: 'Bad', file: '../secret.txt', bytes: 7, width: 4, height: 2, fps: 30, frames: 2, quality: 'standard', uploadedAt: '' };
+    const good = { ...hostile, id: '88888888-2222-4333-8444-555555555555', name: 'Good', file: 'video-88888888-2222-4333-8444-555555555555.xvf' };
+    const res = await app.server.inject({ method: 'POST', url: '/api/restore', payload: { ...state, videos: { [id]: hostile, [good.id]: good, notanid: { ...hostile, id: 'notanid' } } } });
+    expect(res.statusCode).toBe(200);
+    expect(Object.keys(state.videos!)).toEqual([good.id]); // only the well-formed entry is kept
+    // even if one slipped in, nothing is derived from `file`
+    state.videos = { [id]: hostile };
+    expect((await app.server.inject(`/api/videos/${id}/pack`)).statusCode).toBe(404);
+    expect(mediaOf(app).video(id)).toBeUndefined();
+    expect((await app.server.inject({ method: 'DELETE', url: `/api/videos/${id}` })).statusCode).toBe(200);
+    expect(await readFile(outside, 'utf8')).toBe('keep me');
   });
 });

@@ -12,6 +12,19 @@ const STALE_UPLOAD_MS = 60 * 60 * 1000;
 const MAX_NAME = 80;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+export const isVideoId = (id: string) => ID.test(id);
+/** The only file a video is ever read from or deleted as: its name comes from the id, never from stored data. */
+const packFile = (id: string) => `video-${id}.xvf`;
+/** Keep only the entries of a posted `videos` map that are well formed (key is an id, id matches, file is its own). */
+export function validVideos(v: unknown): Record<string, VideoInfo> {
+  const out: Record<string, VideoInfo> = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const [key, e] of Object.entries(v as Record<string, VideoInfo>)) {
+    if (ID.test(key) && e && typeof e === 'object' && e.id === key && e.file === packFile(key)) out[key] = e;
+  }
+  return out;
+}
+
 class HttpError extends Error { constructor(public statusCode: number, message: string) { super(message); } }
 
 interface UploadMeta { name: string; quality: 'standard' | 'high'; bytes: number }
@@ -54,14 +67,14 @@ export function registerVideos(
   const forget = (id: string) => { cache.get(id)?.src?.close(); cache.delete(id); };
   const media: MediaLibrary = {
     video(id) {
-      const info = list()[id];
+      const info = ID.test(id) ? list()[id] : undefined;
       if (!info) { if (cache.has(id)) forget(id); return undefined; }
       let hit = cache.get(id);
       if (hit && hit.info !== info) { forget(id); hit = undefined; }
       if (!hit) {
         let src: FileSource | null = null;
         let video: PackedVideo | null = null;
-        try { src = new FileSource(join(dir, info.file)); video = new PackedVideo(src); } catch (e) {
+        try { src = new FileSource(join(dir, packFile(id))); video = new PackedVideo(src); } catch (e) {
           src?.close(); src = null;
           if (!(e instanceof PackError) && (e as NodeJS.ErrnoException).code !== 'ENOENT') server.log.warn(e);
         }
@@ -125,7 +138,7 @@ export function registerVideos(
     const id = videoId(req.params.id);
     const meta = await readMeta(id);
     const folder = uploadDir(id);
-    const file = `video-${id}.xvf`;
+    const file = packFile(id);
     const fail = async (message: string): Promise<never> => {
       await rm(folder, { recursive: true, force: true });
       await rm(join(dir, `${file}.tmp`), { force: true });
@@ -182,14 +195,14 @@ export function registerVideos(
     const { [v.id]: _gone, ...rest } = list();
     state.videos = rest;
     forget(v.id); // an effect still holding it now fails its reads and renders black
-    await rm(join(dir, v.file), { force: true });
+    await rm(join(dir, packFile(v.id)), { force: true });
     await persist();
     return { deleted: v.id };
   });
 
   server.get<{ Params: { id: string }; Querystring: { v?: string } }>('/api/videos/:id/pack', async (req, reply) => {
     const v = entry(req.params.id);
-    const path = join(dir, v.file);
+    const path = join(dir, packFile(v.id));
     let bytes: number;
     try { bytes = (await stat(path)).size; } catch { throw new HttpError(404, 'video file is missing'); }
     reply.header('content-type', 'application/octet-stream').header('content-length', bytes)

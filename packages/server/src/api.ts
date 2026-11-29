@@ -9,7 +9,7 @@ import { registerMapping } from './mapping.js';
 import { OutputLoop } from './output.js';
 import { inWindow, isTimeZone, nextWindow, playlistPosition, type PlaylistConfig, type ScheduleConfig } from './show.js';
 import { DEFAULT_HOUSE, saveState, type HouseConfig, type HousePart, type PresetConfig, type ShowState } from './store.js';
-import { registerVideos } from './videos.js';
+import { registerVideos, validVideos } from './videos.js';
 import { discover, getInfo, getPresets, releaseToPreset } from './wled.js';
 
 export interface AppOptions {
@@ -546,6 +546,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
     const enabled = state.output.enabled;
     for (const k of Object.keys(state)) delete (state as unknown as Record<string, unknown>)[k];
     Object.assign(state, structuredClone(d), { output: { ...d.output, enabled } });
+    if (state.videos) state.videos = validVideos(state.videos); // never trust file names from a backup
     next.setOutput({ brightness: state.output.brightness, gamma: state.output.gamma });
     const staged = state.activeScene && (state.stage?.name === state.activeScene ? state.stage : state.scenes[state.activeScene]);
     if (staged) { try { next.setScene(staged); } catch { state.activeScene = null; } }
