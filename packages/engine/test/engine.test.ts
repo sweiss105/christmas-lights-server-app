@@ -98,6 +98,7 @@ describe('engine', () => {
    */
   const STATIC_BY_DEFAULT = new Set([
     'solid',
+    'video', // no screen or video chosen by default: dark
     'wled-solid-pattern', 'wled-solid-pattern-tri', 'wled-spots', // fixed patterns by design
     'wled-sunrise', // a 60-minute sunrise by default: dark for the first ~15 s
     'wled-slow-transition', // only moves when its colour changes

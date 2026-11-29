@@ -2,6 +2,7 @@ import FastNoiseLite from 'fastnoise-lite';
 import { clamp01, hsv, lerp, parseColor } from './color.js';
 import type { Layout } from './layout.js';
 import type { MediaLibrary } from './video/media.js';
+import { videoEffect } from './video/effect.js';
 import { WLED_EFFECTS } from './wled/index.js';
 import { checkPaletteStops } from './wled/stops.js';
 
@@ -294,5 +295,5 @@ const ripple: EffectDef = {
 };
 
 export const EFFECTS: Record<string, EffectDef> = Object.fromEntries(
-  [solid, rainbow, sweep, twinkle, noise, stripes, ripple, ...WLED_EFFECTS].map((e) => [e.id, e]),
+  [solid, rainbow, sweep, twinkle, noise, stripes, ripple, videoEffect, ...WLED_EFFECTS].map((e) => [e.id, e]),
 );
