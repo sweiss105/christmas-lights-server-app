@@ -101,4 +101,28 @@ describe('layer start times', () => {
     expect(created).toBe(2);
     expect(seen['a']).toBe(3);
   });
+
+  it("a reused effect sees the restart of a 'fresh' setScene", () => {
+    const e = engine();
+    e.setScene(scene(layer('a')));
+    e.render(2);
+    e.setScene(scene(layer('a')));
+    e.render(10);
+    e.render(13);
+    expect(created).toBe(1);
+    expect(seen['a']).toBe(3);
+  });
+
+  it('a reused effect sees restartLayers and a record start', () => {
+    const e = engine();
+    e.setScene(scene(layer('a')));
+    e.render(2);
+    e.setScene(scene(layer('a')), { starts: { a: 4 } });
+    e.render(6);
+    expect(created).toBe(1);
+    expect(seen['a']).toBe(2);
+    e.restartLayers(['a'], 6);
+    e.render(7);
+    expect(seen['a']).toBe(1);
+  });
 });

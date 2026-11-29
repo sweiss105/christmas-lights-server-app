@@ -46,6 +46,9 @@ export interface OutputSettings {
   gamma: number;
 }
 
+/** A running effect with the start-time cell its context reads. */
+interface Instance { key: string; render: RenderFn; startRef: { t: number | null } }
+
 interface CompiledLayer {
   id: string;
   render: RenderFn;
@@ -106,7 +109,7 @@ export class Engine {
   private clipKeep: Float32Array;
   /** Crossfade in progress: the layers being faded out. `start` is set on the first frame after the change. */
   /** The running effect of each layer, by layer id, with the effect and settings it was made for. */
-  private instances = new Map<string, { key: string; render: RenderFn }>();
+  private instances = new Map<string, Instance>();
   private readonly media: MediaLibrary;
   private fade: { from: CompiledLayer[]; duration: number; start: number | null; acc: Float32Array } | null = null;
   readonly frame: Uint8Array;
@@ -134,17 +137,23 @@ export class Engine {
     // An edit that leaves a layer's effect and settings alone (a brush stroke, opacity, the lights it
     // covers) keeps that effect running rather than restarting it. Not during a crossfade: the old
     // stack is still rendering with its own instances.
-    const kept = fade > 0 ? new Map<string, { key: string; render: RenderFn }>() : this.instances;
+    const kept = fade > 0 ? new Map<string, Instance>() : this.instances;
     this.instances = new Map();
     this.layers = valid.layers.filter((l) => l.enabled).map((l) => {
       const key = `${l.effect}\n${JSON.stringify(l.params)}`;
       const prev = kept.get(l.id);
-      const startRef: { t: number | null } = {
-        t: starts === 'fresh' ? null : starts === 'keep' ? oldStarts.get(l.id) ?? null : starts[l.id] ?? null,
-      };
-      const ctx: EffectContext = { media: this.media, layerId: l.id, start: () => startRef.t ?? 0 };
-      const render = prev?.key === key ? prev.render : EFFECTS[l.effect]!.create(l.params!, this.layout, ctx);
-      this.instances.set(l.id, { key, render });
+      const wanted = starts === 'fresh' ? null : starts === 'keep' ? oldStarts.get(l.id) ?? null : starts[l.id] ?? null;
+      let inst: Instance;
+      if (prev?.key === key) {
+        inst = prev;
+        inst.startRef.t = wanted; // the running effect reads this same cell
+      } else {
+        const startRef: { t: number | null } = { t: wanted };
+        const ctx: EffectContext = { media: this.media, layerId: l.id, start: () => startRef.t ?? 0 };
+        inst = { key, render: EFFECTS[l.effect]!.create(l.params!, this.layout, ctx), startRef };
+      }
+      this.instances.set(l.id, inst);
+      const { render, startRef } = inst;
       return {
       id: l.id,
       render,
