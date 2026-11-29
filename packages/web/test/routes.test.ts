@@ -16,6 +16,8 @@ describe('page addresses', () => {
     expect(parseHash('#/watch').page).toBe('watch');
     expect(parseHash('#/setup')).toMatchObject({ page: 'setup', setupTool: 'strings' });
     expect(parseHash('#/setup/house')).toMatchObject({ page: 'setup', setupTool: 'house' });
+    expect(parseHash('#/setup/videos')).toMatchObject({ page: 'setup', setupTool: 'videos' });
+    expect(parseHash('#/setup/screens')).toMatchObject({ page: 'setup', setupTool: 'screens' });
     expect(parseHash('#/setup/bogus')).toMatchObject({ page: 'setup', setupTool: 'strings' });
   });
 
@@ -25,7 +27,7 @@ describe('page addresses', () => {
   });
 
   it('writes addresses that read back the same', () => {
-    for (const h of ['#/create', '#/control', '#/watch', '#/setup', '#/setup/map', '#/setup/home', '#map', '#map-demo']) {
+    for (const h of ['#/create', '#/control', '#/watch', '#/setup', '#/setup/map', '#/setup/home', '#/setup/videos', '#/setup/screens', '#map', '#map-demo']) {
       expect(routeHash(parseHash(h))).toBe(h);
     }
   });

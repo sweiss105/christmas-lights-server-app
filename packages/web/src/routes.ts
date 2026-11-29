@@ -9,9 +9,9 @@ export type Page = 'create' | 'control' | 'setup' | 'watch';
 /** Create's tools: Move shows the scene's layers; Select picks lights; Brush and Eraser paint. */
 export type CreateTool = 'move' | 'select' | 'brush' | 'erase';
 /** Setup's tools, each with its own panel. */
-export type SetupTool = 'strings' | 'house' | 'map' | 'wled' | 'backups' | 'home';
+export type SetupTool = 'strings' | 'house' | 'map' | 'wled' | 'backups' | 'home' | 'videos' | 'screens';
 
-export const SETUP_TOOLS: SetupTool[] = ['strings', 'house', 'map', 'wled', 'backups', 'home'];
+export const SETUP_TOOLS: SetupTool[] = ['strings', 'house', 'map', 'wled', 'backups', 'home', 'videos', 'screens'];
 
 export interface Route {
   page: Page;

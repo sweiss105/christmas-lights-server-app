@@ -17,6 +17,7 @@ import type { SelectMode, Selection } from './selection';
 import { EditorPanel } from './EditorPanel';
 import { BackupPanel } from './BackupPanel';
 import { HousePanel } from './HousePanel';
+import { VideosPanel } from './VideosPanel';
 import { ControlPanel, type ControlTab } from './ControlPanel';
 import { HomePanel, WledPanel } from './SetupPanels';
 import { Preview, type CameraPreset } from './Preview';
@@ -52,6 +53,7 @@ const SETUP_RAIL: { title: string; tools: RailTool<SetupTool>[] }[] = [
     { id: 'house', label: 'House model', short: 'House', icon: 'house' },
     { id: 'map', label: 'Map lights with the camera', short: 'Map', icon: 'map' },
     { id: 'wled', label: 'WLED controllers', short: 'WLED', icon: 'wled' },
+    { id: 'videos', label: 'Videos', short: 'Videos', icon: 'video' },
     { id: 'backups', label: 'Backups', short: 'Backups', icon: 'backups' },
     { id: 'home', label: 'Home Assistant and location', short: 'Home', icon: 'home' },
   ] },
@@ -317,6 +319,8 @@ function AppPages() {
         ) : setupTool === 'house' ? <HousePanel show={show} onHide={hidePanel} />
           : setupTool === 'map' ? <MapReviewPanel show={show} review={mapReview} views={mapViews} roles={runRoles} setRole={setRunRole} layoutDraft={layoutDraft} onCamera={() => void openFilming()} onHide={hidePanel} />
           : setupTool === 'wled' ? <WledPanel show={show} onHide={hidePanel} />
+          : setupTool === 'videos' ? <VideosPanel show={show} ask={dialog.ask} onHide={hidePanel} />
+          : setupTool === 'screens' ? null
           : setupTool === 'backups' ? <BackupPanel show={show} onHide={hidePanel} />
           : <HomePanel show={show} onHide={hidePanel} onSchedule={() => { setControlTab('schedule'); toPage('control'); }} />
       )}

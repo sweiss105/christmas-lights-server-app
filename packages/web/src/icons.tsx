@@ -23,6 +23,7 @@ export const TOOL_ICONS = {
   map: 'M3 7h3l1.5-2h5L14 7h3v9H3zM10 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5',
   wled: 'M3 5h14v10H3zM6 15v2M14 15v2M6 9h2M10 9h4',
   backups: 'M4 6h12v10H4zM4 6l2-3h8l2 3M8 10h4',
+  video: 'M3 5h14v10H3zM8.5 7.5v5l4-2.5z',
   home: 'M3 9.5 10 3.5l7 6M5 8.5V17h10V8.5M8.5 13.5a2 2 0 0 1 3 0M7 11.5a4.5 4.5 0 0 1 6 0',
 } as const;
 export type ToolIconName = keyof typeof TOOL_ICONS;
