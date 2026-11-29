@@ -22,6 +22,7 @@ export class PackedVideo implements VideoFrames {
   private readonly offsets: Uint32Array;
   private readonly dataStart: number;
   private readonly cache = new Map<number, Uint8Array>();
+  private readonly bad = new Set<number>();
 
   constructor(
     private readonly src: ByteSource,
@@ -57,12 +58,18 @@ export class PackedVideo implements VideoFrames {
       this.cache.set(index, hit);
       return hit;
     }
-    const start = this.offsets[index] ?? 0;
-    const end = this.offsets[index + 1] ?? start;
-    const bytes = this.src.read(this.dataStart + start, end - start);
-    const img = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: false });
-    if (img.width !== this.header.width || img.height !== this.header.height) throw new PackError('Frame size does not match the header');
-    const rgb = img.data as Uint8Array;
+    if (this.bad.has(index)) throw new PackError(`Frame ${index} is unreadable`);
+    let rgb: Uint8Array;
+    try {
+      const start = this.offsets[index] ?? 0;
+      const end = this.offsets[index + 1] ?? start;
+      const img = jpeg.decode(this.src.read(this.dataStart + start, end - start), { useTArray: true, formatAsRGBA: false });
+      if (img.width !== this.header.width || img.height !== this.header.height) throw new Error('size mismatch');
+      rgb = img.data as Uint8Array;
+    } catch {
+      this.bad.add(index);
+      throw new PackError(`Frame ${index} is unreadable`);
+    }
     this.cache.set(index, rgb);
     while (this.cache.size > this.cacheFrames) this.cache.delete(this.cache.keys().next().value as number);
     return rgb;

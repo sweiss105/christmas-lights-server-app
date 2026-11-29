@@ -65,4 +65,20 @@ describe('frame packs', () => {
     v.frame(0);
     expect(src.reads).toBe(after);
   });
+
+  it('throws PackError for an unreadable frame, and does not retry it', () => {
+    const p = buildPack(header, [solid(4, 2, 255, 0, 0), new Uint8Array([1, 2, 3, 4, 5])]);
+    const src = source(p);
+    const v = new PackedVideo(src);
+    expect(() => v.frame(1)).toThrow(PackError);
+    const after = src.reads;
+    expect(() => v.frame(1)).toThrow(PackError);
+    expect(src.reads).toBe(after);
+    expect(v.frame(0)).not.toBeNull();
+  });
+
+  it('throws PackError when a frame decodes to the wrong size', () => {
+    const p = buildPack(header, [solid(4, 2, 255, 0, 0), solid(2, 2, 0, 0, 255)]);
+    expect(() => new PackedVideo(source(p)).frame(1)).toThrow(PackError);
+  });
 });
