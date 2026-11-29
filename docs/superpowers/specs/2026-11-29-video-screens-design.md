@@ -86,17 +86,29 @@ The owner picked 1.
 - **Where:** a Videos list (in Setup, next to the house model) with upload, rename and delete. Each
   entry shows its name, length, size and a small preview.
 - **Conversion in the browser:** decode the file, scale each frame down, and write a frame pack.
-  - Defaults (my call; adjustable later): longest side about 128 px, keeping the aspect, at the
-    source frame rate capped at 30 fps.
-  - Raw RGB at that size is about 30 MB per minute, so the pack should be compressed. The method is
-    left to the builder. The requirement is that the server and the browser can both read any frame by
-    its number quickly, without decoding the whole file.
+  - **Size, chosen at upload (owner decided):** **Standard**, 128 px on the longest side (the
+    default), or **High**, 256 px, for zooming in on part of a video or a large screen with dense
+    lights. The aspect is kept. 512 was considered and left out: it costs 16 times Standard's size
+    and no visible gain at this light density, and unpacking it would load the live show.
+  - Frame rate: the source's, capped at 30 fps (my call).
+  - Approximate sizes per minute at 16:9 and 30 fps:
+
+    | Size | Uncompressed | Compressed (estimate) |
+    |---|---|---|
+    | Standard 128 × 72 | ~50 MB | ~6–10 MB |
+    | High 256 × 144 | ~200 MB | ~20–30 MB |
+
+  - So the pack must be compressed. The method is left to the builder. The requirement is that the
+    server and the browser can both read any frame by its number quickly, without decoding the whole
+    file, and that the server keeps 40 fps with several High videos playing at once (it may need to
+    unpack frames as it plays rather than hold whole videos in memory).
 - **Status display (owner requirement):** a visible progress panel or toast for each upload.
   - It shows the stages ("Reading video", "Converting n%", "Uploading n%", "Done", or a clear error),
     and Cancel.
   - It stays visible if the owner switches panels.
   - Navigating away mid-conversion should warn first.
-- **Upload size:** with the default size, packs stay well under 100 MB for several minutes of video.
+- **Upload size:** Standard packs stay under 100 MB for about 10 minutes of video; High passes it
+  after about 3–5 minutes.
   If a pack would be bigger than about 90 MB, upload it in pieces so Cloudflare never refuses it.
   Set an overall cap (my call: 10 minutes per video) and say so in the UI.
 - **Storage:** files in `/data/videos/`, with their list (id, name, frames, fps, size, aspect, upload
@@ -218,8 +230,8 @@ Each step is deployed and usable on the house before the next:
 
 ## Calls made in this document (not asked of the owner)
 
-- Conversion defaults: about 128 px on the longest side, up to 30 fps, a 10-minute cap per video,
-  uploads split into pieces when over about 90 MB.
+- Frame rate capped at 30 fps, a 10-minute cap per video, uploads split into pieces when over
+  about 90 MB.
 - Video files are kept out of the daily backups. Their list and all screen and layer settings are in them.
 - The "covered" distance defaults to 15 cm.
 - No separate dome shape: a fully rounded box covers it.
