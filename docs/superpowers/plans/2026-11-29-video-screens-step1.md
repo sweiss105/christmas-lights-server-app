@@ -249,7 +249,7 @@ engine.restartLayers(ids: string[] | undefined, t: number): void // undefined = 
   - `black`: (0,0,0).
   - `speed` 2: at start + 0.25, green.
   - `offset` 0.5: at start, green.
-  - `fit` on a 2:1 video and a 1:1 screen: a light at v = 0.9 is black. `fill`: a light at u = 0.05 samples x = 0.25 of the frame (the sides are cropped).
+  - `fit` on a 2:1 video and a 1:1 screen: a light at v = 0.9 is black. `fill`: a light at u = 0.1 samples x = 0.3 of the frame (the sides are cropped: the visible part is x 0.25..0.75).
   - Portrait 1:2 video on a 2:1 screen with `fit`: lights at u = 0.1 are black and nothing is mirrored (the top of the video at v=1 is the top of the screen).
   - **Missing video** (`media.video` returns undefined), unknown screen, and a frame not ready (`null`): all black, no throw.
   - Lights not on the screen (NaN u): black.
