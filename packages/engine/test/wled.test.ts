@@ -1,3 +1,4 @@
+import { testCtx } from './ctx.js';
 import { describe, expect, it } from 'vitest';
 import { buildLayout, EFFECTS, PALETTE_NAMES, resolveParams } from '../src/index.js';
 import { simulation } from '../src/fx/sim.js';
@@ -224,7 +225,7 @@ describe('ported WLED effects', () => {
 
   it('a 2D effect lights pixels across the house', () => {
     const fx = EFFECTS['wled-dna']!;
-    const r = fx.create(resolveParams(fx, {}), layout);
+    const r = fx.create(resolveParams(fx, {}), layout, testCtx);
     const out = new Float32Array(layout.count * 3);
     r(2, out);
     let lit = 0;
@@ -237,7 +238,7 @@ describe('ported WLED effects', () => {
     const params = resolveParams(fx, { palette: '* Colors 1&2', color1: '#0000ff', color2: '#00ff00' });
     expect(params.color2).toBe('#00ff00'); // kept, not dropped as an unknown setting
     const out = new Float32Array(layout.count * 3);
-    fx.create(params, layout)(3, out);
+    fx.create(params, layout, testCtx)(3, out);
     let red = 0, green = 0, blue = 0;
     for (let i = 0; i < layout.count; i++) { red += out[i * 3]!; green += out[i * 3 + 1]!; blue += out[i * 3 + 2]!; }
     expect(green).toBeGreaterThan(red * 5);
@@ -246,7 +247,7 @@ describe('ported WLED effects', () => {
 
   it('Blink follows its duty cycle (time-only effect)', () => {
     const fx = EFFECTS['wled-blink']!;
-    const r = fx.create(resolveParams(fx, { color1: '#ff0000', palette: 'Default' }), layout);
+    const r = fx.create(resolveParams(fx, { color1: '#ff0000', palette: 'Default' }), layout, testCtx);
     const out = new Float32Array(layout.count * 3);
     r(0.5, out); // cycle 2590 ms, on for 1295+25 ms
     expect(out[0]).toBe(1);
@@ -257,10 +258,10 @@ describe('ported WLED effects', () => {
   it('palette and mapping params change the output', () => {
     const fx = EFFECTS['wled-fire-2012']!;
     const a = new Float32Array(layout.count * 3), b = new Float32Array(layout.count * 3);
-    fx.create(resolveParams(fx, {}), layout)(5, a);
-    fx.create(resolveParams(fx, { palette: 'Ocean' }), layout)(5, b);
+    fx.create(resolveParams(fx, {}), layout, testCtx)(5, a);
+    fx.create(resolveParams(fx, { palette: 'Ocean' }), layout, testCtx)(5, b);
     expect([...a]).not.toEqual([...b]);
-    fx.create(resolveParams(fx, { mapping: 'strip' }), layout)(5, b);
+    fx.create(resolveParams(fx, { mapping: 'strip' }), layout, testCtx)(5, b);
     expect([...a]).not.toEqual([...b]);
   });
 });

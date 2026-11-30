@@ -9,9 +9,9 @@ export type Page = 'create' | 'control' | 'setup' | 'watch';
 /** Create's tools: Move shows the scene's layers; Select picks lights; Brush and Eraser paint. */
 export type CreateTool = 'move' | 'select' | 'brush' | 'erase';
 /** Setup's tools, each with its own panel. */
-export type SetupTool = 'strings' | 'house' | 'map' | 'wled' | 'backups' | 'home';
+export type SetupTool = 'strings' | 'house' | 'map' | 'wled' | 'backups' | 'home' | 'videos' | 'screens';
 
-export const SETUP_TOOLS: SetupTool[] = ['strings', 'house', 'map', 'wled', 'backups', 'home'];
+export const SETUP_TOOLS: SetupTool[] = ['strings', 'house', 'map', 'wled', 'backups', 'home', 'videos', 'screens'];
 
 export interface Route {
   page: Page;
@@ -51,12 +51,13 @@ export type ModeTone = 'green' | 'blue' | 'red' | 'grey';
 /**
  * The mode light at the top left: green on Control and Watch (running the show), blue while
  * creating in Blind (the porch doesn't change), red in Live (edits show on the porch), grey on
- * Setup. Its name is shown beside it, so the colour is never the only signal.
+ * Setup. `setupLive`: the Setup tool open follows Blind/Live (Video screens), so Live is red there
+ * too. Its name is shown beside it, so the colour is never the only signal.
  */
-export function modeLight(page: Page, mode: EditMode): { tone: ModeTone; label: string } {
+export function modeLight(page: Page, mode: EditMode, setupLive = false): { tone: ModeTone; label: string } {
   switch (page) {
     case 'create': return mode === 'live' ? { tone: 'red', label: 'Create · Live' } : { tone: 'blue', label: 'Create · Blind' };
-    case 'setup': return { tone: 'grey', label: 'Setup' };
+    case 'setup': return setupLive && mode === 'live' ? { tone: 'red', label: 'Setup · Live' } : { tone: 'grey', label: 'Setup' };
     case 'watch': return { tone: 'green', label: 'Watching' };
     default: return { tone: 'green', label: 'Control' };
   }

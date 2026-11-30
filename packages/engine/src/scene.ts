@@ -1,6 +1,7 @@
-import { EFFECTS, resolveParams, type Params, type RenderFn } from './effects.js';
+import { EFFECTS, resolveParams, type EffectContext, type Params, type RenderFn } from './effects.js';
 import type { Layout } from './layout.js';
 import { decodePaint } from './paint.js';
+import type { MediaLibrary } from './video/media.js';
 
 /**
  * How a layer combines with the layers below it. The two mask modes don't add colour: they use the
@@ -45,8 +46,14 @@ export interface OutputSettings {
   gamma: number;
 }
 
+/** A running effect with the start-time cell its context reads. */
+interface Instance { key: string; render: RenderFn; startRef: { t: number | null } }
+
 interface CompiledLayer {
+  id: string;
   render: RenderFn;
+  /** Engine time the layer started; null until its first render when no start was given. */
+  startRef: { t: number | null };
   mask: Uint8Array;
   /** Per-pixel weights for a feathered group, else null. */
   weight: Float32Array | null;
@@ -102,14 +109,16 @@ export class Engine {
   private clipKeep: Float32Array;
   /** Crossfade in progress: the layers being faded out. `start` is set on the first frame after the change. */
   /** The running effect of each layer, by layer id, with the effect and settings it was made for. */
-  private instances = new Map<string, { key: string; render: RenderFn }>();
+  private instances = new Map<string, Instance>();
+  private readonly media: MediaLibrary;
   private fade: { from: CompiledLayer[]; duration: number; start: number | null; acc: Float32Array } | null = null;
   readonly frame: Uint8Array;
   private gammaLut = new Uint8Array(4096);
   private settings: OutputSettings = { brightness: 1, gamma: 2.2 };
   scene: SceneConfig = { name: 'Blackout', layers: [] };
 
-  constructor(readonly layout: Layout) {
+  constructor(readonly layout: Layout, opts: { media?: MediaLibrary } = {}) {
+    this.media = opts.media ?? { video: () => undefined };
     this.acc = new Float32Array(layout.count * 3);
     this.tmp = new Float32Array(layout.count * 3);
     this.clipKeep = new Float32Array(layout.count);
@@ -117,8 +126,13 @@ export class Engine {
     this.setOutput({});
   }
 
-  /** Switch scene. With `fade` (seconds) the old scene crossfades into the new one. */
-  setScene(scene: SceneConfig, opts: { fade?: number } = {}): SceneConfig {
+  /**
+   * Switch scene. With `fade` (seconds) the old scene crossfades into the new one. A layer with no
+   * start from `starts` begins at `now` (engine time) when given, else at its first render.
+   */
+  setScene(scene: SceneConfig, opts: { fade?: number; starts?: 'fresh' | 'keep' | Record<string, number>; now?: number } = {}): SceneConfig {
+    const starts = opts.starts ?? 'fresh';
+    const oldStarts = new Map(this.layers.map((l) => [l.id, l.startRef.t] as const));
     const valid = validateScene(scene, this.layout);
     const fade = opts.fade ?? 0;
     // Fade from what's on screen now; if a fade is already running, from the scene it was heading to.
@@ -126,15 +140,27 @@ export class Engine {
     // An edit that leaves a layer's effect and settings alone (a brush stroke, opacity, the lights it
     // covers) keeps that effect running rather than restarting it. Not during a crossfade: the old
     // stack is still rendering with its own instances.
-    const kept = fade > 0 ? new Map<string, { key: string; render: RenderFn }>() : this.instances;
+    const kept = fade > 0 ? new Map<string, Instance>() : this.instances;
     this.instances = new Map();
     this.layers = valid.layers.filter((l) => l.enabled).map((l) => {
       const key = `${l.effect}\n${JSON.stringify(l.params)}`;
       const prev = kept.get(l.id);
-      const render = prev?.key === key ? prev.render : EFFECTS[l.effect]!.create(l.params!, this.layout);
-      this.instances.set(l.id, { key, render });
+      const wanted = (starts === 'fresh' ? null : starts === 'keep' ? oldStarts.get(l.id) ?? null : starts[l.id] ?? null) ?? opts.now ?? null;
+      let inst: Instance;
+      if (prev?.key === key) {
+        inst = prev;
+        inst.startRef.t = wanted; // the running effect reads this same cell
+      } else {
+        const startRef: { t: number | null } = { t: wanted };
+        const ctx: EffectContext = { media: this.media, layerId: l.id, start: () => startRef.t ?? 0 };
+        inst = { key, render: EFFECTS[l.effect]!.create(l.params!, this.layout, ctx), startRef };
+      }
+      this.instances.set(l.id, inst);
+      const { render, startRef } = inst;
       return {
+      id: l.id,
       render,
+      startRef,
       ...this.coverage(l),
       opacity: l.opacity!,
       blend: l.blend!,
@@ -143,6 +169,18 @@ export class Engine {
     });
     this.scene = valid;
     return valid;
+  }
+
+  /** Start times (engine seconds) of the current layers that have rendered, by layer id. */
+  layerStarts(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const l of this.layers) if (l.startRef.t !== null) out[l.id] = l.startRef.t;
+    return out;
+  }
+
+  /** Restart layers (all when `ids` is undefined) as of engine time `t`. */
+  restartLayers(ids: string[] | undefined, t: number): void {
+    for (const l of this.layers) if (!ids || ids.includes(l.id)) l.startRef.t = t;
   }
 
   /** Which lights a layer touches and how strongly: its group, narrowed to where it's painted. */
@@ -176,6 +214,7 @@ export class Engine {
   private composite(layers: CompiledLayer[], t: number, acc: Float32Array): void {
     const tmp = this.tmp, n = this.layout.count;
     acc.fill(0);
+    for (const l of layers) if (l.startRef.t === null) l.startRef.t = t;
     for (let li = 0; li < layers.length; li++) {
       const layer = layers[li]!;
       const { mask, opacity: o, blend: mode } = layer;

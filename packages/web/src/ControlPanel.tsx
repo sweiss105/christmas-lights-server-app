@@ -69,8 +69,15 @@ function SceneLibrary({ show, flow, editor, ask, onEdit, onNew }: Omit<Props, 't
     if (r.choice === 'rename' && r.value !== name) await flow.renameScene(name, r.value);
   };
 
+  const stageHasVideo = !!show.stage?.layers.some((l) => l.effect === 'video' && l.enabled !== false);
   return (
     <div className="show-view">
+      {stageHasVideo && (
+        <div className="scene-tools">
+          <button className="btn small ghost" title="Play the videos on the porch from their start again"
+            onClick={() => { api.restartVideo().catch(show.reportError); }}>Restart video</button>
+        </div>
+      )}
       <div className="scene-tools">
         <SceneSearch value={q} onChange={setQ} count={show.scenes.length} />
         <button className="btn small" onClick={onNew} title="Start a new, blank scene in Create">+ New</button>

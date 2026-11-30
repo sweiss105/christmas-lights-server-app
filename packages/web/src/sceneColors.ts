@@ -1,3 +1,4 @@
+import { browserMedia } from './video/browserMedia';
 import { buildLayout, Engine, type Layout, type LayoutConfig, type SceneConfig } from '@xmas/engine';
 
 /**
@@ -41,7 +42,7 @@ export function sceneColors(scene: SceneConfig, config: LayoutConfig, max = 5): 
 }
 
 function measure(scene: SceneConfig, layout: Layout): string[] {
-  const engine = new Engine(layout);
+  const engine = new Engine(layout, { media: browserMedia });
   engine.setOutput({ brightness: 1, gamma: 1 });
   engine.setScene(scene);
   // Buckets by hue (24 steps) for colours, by warmth (3 steps) for whites; each sums its lights' colour, weighted by brightness.

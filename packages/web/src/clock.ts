@@ -24,6 +24,8 @@ export function estimateOffset(samples: ClockSample[]): number {
 
 export class ServerClock {
   private offset = 0;
+  /** The server run (status rev.boot) last seen. */
+  private boot: string | undefined;
   synced = false;
 
   constructor(private readonly fetchT: () => Promise<number>, private readonly localNow = () => performance.now() / 1000) {}
@@ -43,5 +45,11 @@ export class ServerClock {
     }
     this.offset = estimateOffset(samples);
     this.synced = true;
+  }
+
+  /** Note the server run's id; when it changes the server restarted, its clock began again, so sync now. */
+  noteBoot(boot: string): void {
+    if (this.boot !== undefined && boot !== this.boot) this.sync().catch(() => {});
+    this.boot = boot;
   }
 }

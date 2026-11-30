@@ -1,3 +1,4 @@
+import { testCtx } from './ctx.js';
 import { describe, expect, it } from 'vitest';
 import { buildLayout, builtinPaletteStops, checkPaletteStops, EFFECTS, PALETTE_NAMES, paletteColors, paletteStopsFor, resolveParams, WLED_PALETTE_NAMES, type PaletteStop } from '../src/index.js';
 import { CUSTOM_STOPS_ID, layerPaletteId, loadGradientPalette, loadPalette, resolvePaletteId } from '../src/wled/palettes.js';
@@ -12,7 +13,7 @@ const layout = buildLayout({
 function render(params: Record<string, unknown>): { r: number; g: number; b: number } {
   const fx = EFFECTS['wled-palette']!;
   const out = new Float32Array(layout.count * 3);
-  fx.create(resolveParams(fx, params), layout)(1, out);
+  fx.create(resolveParams(fx, params), layout, testCtx)(1, out);
   let r = 0, g = 0, b = 0;
   for (let i = 0; i < layout.count; i++) { r += out[i * 3]!; g += out[i * 3 + 1]!; b += out[i * 3 + 2]!; }
   return { r, g, b };

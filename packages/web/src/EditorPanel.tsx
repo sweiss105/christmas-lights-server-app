@@ -18,6 +18,8 @@ interface Props {
   editor: WorkingCopy;
   flow: SceneFlow;
   mode: EditMode;
+  /** Blind: play a video layer from its start again (Live asks the porch instead). */
+  onRestartVideo?: (layerId: string) => void;
   onHide?: () => void;
 }
 
@@ -26,7 +28,7 @@ const BLEND_SHORT: Partial<Record<BlendMode, string>> = { mask: 'Mask', 'mask-in
 const BLEND_LABELS: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', multiply: 'Multiply', screen: 'Screen', max: 'Brightest', mask: 'Mask: show below where bright', 'mask-invert': 'Mask: hide below where bright' };
 
 /** Create's Edit panel (the Move tool): the scene's layers, and the selected layer's settings under them. */
-export function EditorPanel({ show, editor, flow, mode, onHide }: Props) {
+export function EditorPanel({ show, editor, flow, mode, onRestartVideo, onHide }: Props) {
   const scene = editor.scene;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -104,14 +106,16 @@ export function EditorPanel({ show, editor, flow, mode, onHide }: Props) {
         {scene.layers.length === 0 && <li className="empty">No layers: the porch is dark in this scene. Add one with +.</li>}
       </ul>
 
-      {layer && <LayerInspector key={layer.id} show={show} editor={editor} layer={layer} groups={groups} />}
+      {layer && <LayerInspector key={layer.id} show={show} editor={editor} layer={layer} groups={groups} live={live} onRestartVideo={onRestartVideo} />}
     </aside>
   );
 }
 
 // ---------------------------------------------------------------------------------------------
 
-function LayerInspector({ show, editor, layer, groups }: { show: Show; editor: SceneEditor; layer: LayerConfig; groups: GroupOption[] }) {
+function LayerInspector({ show, editor, layer, groups, live, onRestartVideo }: {
+  show: Show; editor: SceneEditor; layer: LayerConfig; groups: GroupOption[]; live: boolean; onRestartVideo?: (layerId: string) => void;
+}) {
   const def = EFFECTS[layer.effect];
   const params = def ? resolveParams(def, layer.params) : {};
   const id = layer.id;
@@ -162,9 +166,19 @@ function LayerInspector({ show, editor, layer, groups }: { show: Show; editor: S
       />
 
       {def && def.params.length > 0 && <div className="section-head"><h3>{def.name} settings</h3></div>}
+      {layer.effect === 'video' && (
+        <div className="field">
+          <button className="btn small ghost" onClick={() => { if (live) api.restartVideo(id).catch(show.reportError); else onRestartVideo?.(id); }}>Restart video</button>
+        </div>
+      )}
       {def?.params.filter((p) => !('when' in p && p.when) || String(params[p.when.key] ?? '').startsWith(p.when.startsWith)).map((p) => (
         <ParamControl key={p.key} spec={p} value={params[p.key]} params={params} onEnd={end} show={show}
-          onChange={(v, merge) => editor.edit(setParam(scene(), id, p.key, v), merge ? { merge: `${id}.${p.key}` } : {})}
+          onChange={(v, merge) => {
+            // Choosing a screen puts the layer on that screen's lights, unless it already has lights of its own.
+            const next = setParam(scene(), id, p.key, v);
+            const lights = p.type === 'screen' && v && (layer.group ?? 'all') === 'all' ? updateLayer(next, id, { group: `screen:${v}` }) : next;
+            editor.edit(lights, merge ? { merge: `${id}.${p.key}` } : {});
+          }}
           onPatch={(patch, merge) => editor.edit(setParams(scene(), id, { ...patch }), merge ? { merge: `${id}.paletteStops` } : {})} />
       ))}
     </div>
@@ -204,6 +218,35 @@ export function ParamControl({ spec, value, params, onChange, onEnd, show, onPat
             placeholder="Empty shows the time" onChange={(e) => onChange(e.target.value, true)} onBlur={onEnd} />
         </Field>
       );
+    case 'screen': {
+      const screens = Object.entries(show?.layout?.screens ?? {});
+      return (
+        <Field label={spec.label}>
+          <select value={value as string} onChange={(e) => onChange(e.target.value, false)}>
+            <option value="" disabled>Choose a screen…</option>
+            {screens.map(([id, s]) => <option key={id} value={id}>{s.name}</option>)}
+            {value !== '' && !screens.some(([id]) => id === value) && <option value={value as string}>{value as string}</option>}
+          </select>
+        </Field>
+      );
+    }
+    case 'video': {
+      const videos = show?.videos ?? [];
+      const listed = videos.find((v) => v.id === value);
+      const missing = value !== '' && (!listed || listed.missing === true);
+      return (
+        <>
+          <Field label={spec.label}>
+            <select value={value as string} onChange={(e) => onChange(e.target.value, false)}>
+              <option value="" disabled>Choose a video…</option>
+              {videos.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+              {value !== '' && !listed && <option value={value as string}>{value as string}</option>}
+            </select>
+          </Field>
+          {missing && <p className="layout-error" role="alert">Video missing</p>}
+        </>
+      );
+    }
     case 'boolean':
       return (
         <div className="field toggle-field">
@@ -375,7 +418,7 @@ function groupOptions(layout: Show['layout']): GroupOption[] {
   const runName = new Map(layout.runs.map((r) => [`run:${r.id}`, r.name ?? r.id]));
   return names.map((n) => ({
     value: n,
-    label: n === 'all' ? 'All lights' : runName.has(n) ? `Run: ${shortRunName(runName.get(n)!)}` : `Group: ${n}`,
+    label: n === 'all' ? 'All lights' : runName.has(n) ? `Run: ${shortRunName(runName.get(n)!)}` : n.startsWith('screen:') ? `Screen: ${layout.screens?.[n.slice(7)]?.name ?? n.slice(7)}` : `Group: ${n}`,
   }));
 }
 

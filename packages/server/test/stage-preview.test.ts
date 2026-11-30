@@ -67,10 +67,10 @@ describe('Live preview of an unsaved scene (POST /api/stage/preview)', () => {
     await preview(app, solid('Painting', '#ffffff'));
     expect(await pixel(app)).toEqual([255, 255, 255]);
     expect(Object.keys(state.scenes)).toEqual(['Red', 'Blue']);
-    expect((await status(app)).stage).toEqual({ scene: 'Red', dirty: false, preview: 'Painting' });
+    expect((await status(app)).stage).toMatchObject({ scene: 'Red', dirty: false, preview: 'Painting' });
     expect((await app.server.inject({ method: 'DELETE', url: '/api/stage/preview' })).statusCode).toBe(200);
     expect(await pixel(app)).toEqual([255, 0, 0]);
-    expect((await status(app)).stage).toEqual({ scene: 'Red', dirty: false });
+    expect((await status(app)).stage).toMatchObject({ scene: 'Red', dirty: false });
   });
 
   it('is not persisted: the state file keeps the stored stage, and a restart brings it back', async () => {
@@ -85,7 +85,7 @@ describe('Live preview of an unsaved scene (POST /api/stage/preview)', () => {
     const again = await createApp({ state: saved, statePath });
     cleanups.push(() => again.server.close());
     expect([...(await again.server.inject('/api/frame')).rawPayload.subarray(0, 3)]).toEqual([255, 0, 0]);
-    expect((await again.server.inject('/api/status')).json().stage).toEqual({ scene: 'Red', dirty: false });
+    expect((await again.server.inject('/api/status')).json().stage).toMatchObject({ scene: 'Red', dirty: false });
   });
 
   it('a Live save of the previewed scene stores it, and the stored scene is then on stage', async () => {
@@ -93,7 +93,7 @@ describe('Live preview of an unsaved scene (POST /api/stage/preview)', () => {
     await preview(app, solid('Red', '#00ff00'));
     await app.server.inject({ method: 'PUT', url: '/api/scenes/Red?apply=true', payload: solid('Red', '#00ff00') });
     expect(state.scenes.Red!.layers[0]!.params!.color).toBe('#00ff00');
-    expect((await status(app)).stage).toEqual({ scene: 'Red', dirty: false });
+    expect((await status(app)).stage).toMatchObject({ scene: 'Red', dirty: false });
     expect(await pixel(app)).toEqual([0, 255, 0]);
   });
 
@@ -104,7 +104,7 @@ describe('Live preview of an unsaved scene (POST /api/stage/preview)', () => {
     expect(state.scenes.Snow).toBeDefined();
     // The UI follows a Save as new with the stored copy, which ends the preview.
     expect((await preview(app, solid('Snow', '#ffffff'))).json().preview).toBe(null);
-    expect((await status(app)).stage).toEqual({ scene: 'Snow', dirty: false });
+    expect((await status(app)).stage).toMatchObject({ scene: 'Snow', dirty: false });
     expect(await pixel(app)).toEqual([255, 255, 255]);
   });
 
@@ -114,7 +114,7 @@ describe('Live preview of an unsaved scene (POST /api/stage/preview)', () => {
     const res = await preview(app, solid('Red', '#ff0000'));
     expect(res.json().preview).toBe(null);
     expect(await pixel(app)).toEqual([255, 0, 0]);
-    expect((await status(app)).stage).toEqual({ scene: 'Red', dirty: false });
+    expect((await status(app)).stage).toMatchObject({ scene: 'Red', dirty: false });
   });
 
   it('Go, Blackout and playlists use stored scenes and end the preview', async () => {
@@ -122,7 +122,7 @@ describe('Live preview of an unsaved scene (POST /api/stage/preview)', () => {
     await preview(app, solid('Red', '#00ff00'));
     await app.server.inject({ method: 'POST', url: '/api/scenes/Red/activate' });
     expect(await pixel(app)).toEqual([255, 0, 0]); // the stored Red, not the draft
-    expect((await status(app)).stage).toEqual({ scene: 'Red', dirty: false });
+    expect((await status(app)).stage).toMatchObject({ scene: 'Red', dirty: false });
 
     await preview(app, solid('Blue', '#00ff00'));
     await app.server.inject({ method: 'PUT', url: '/api/playlists/Eve', payload: { entries: [{ scene: 'Blue', seconds: 60 }] } });

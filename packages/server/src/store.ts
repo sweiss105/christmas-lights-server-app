@@ -41,6 +41,13 @@ export interface HouseConfig {
 
 export const DEFAULT_HOUSE: HouseConfig = { position: [0, 0, 0], rotation: 0, scale: 1, opacity: 0.85, glow: 1 };
 
+/** An uploaded video, stored as a frame pack at `<data>/videos/<file>` (not part of backups). */
+export interface VideoInfo {
+  id: string; name: string; file: string; bytes: number;
+  width: number; height: number; fps: number; frames: number;
+  quality: 'standard' | 'high'; uploadedAt: string;
+}
+
 export interface ShowState {
   layout: LayoutConfig;
   scenes: Record<string, SceneConfig>;
@@ -49,10 +56,14 @@ export interface ShowState {
   lastScene?: string;
   /** `transition`: seconds Go and Blackout crossfade over (0 = cut); missing in older state files. */
   output: OutputSettings & { fps: number; enabled: boolean; transition?: number };
+  /** Uploaded videos by id (the files live in the data folder's videos/). */
+  videos?: Record<string, VideoInfo>;
   /** 3D house model (a phone scan) and how it lines up with the lights. */
   house?: HouseConfig;
   /** The scene the porch was running (may differ from the saved copy while Blind edits are pending), so a restart restores it. */
   stage?: SceneConfig;
+  /** When each layer on stage started (epoch ms, by layer id), so videos carry on from where they were after a restart. */
+  stageStarts?: Record<string, number>;
   /** Playlists by name: scenes played in turn. */
   playlists?: Record<string, PlaylistConfig>;
   /** The playlist running now, if any (its position follows from when it started). */

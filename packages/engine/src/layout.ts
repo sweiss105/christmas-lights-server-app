@@ -1,3 +1,5 @@
+import { checkScreen, mapScreen, screenMembers, type ScreenConfig, type ScreenMap } from './screens.js';
+
 /** Physical model of the display: controllers, the runs of pixels wired to them, and named groups. */
 
 export type Vec3 = [number, number, number];
@@ -42,6 +44,12 @@ export interface CoilConfig {
   pitch: number;
   /** Segments (0 = first point to second) the string runs straight along instead, e.g. down a post. */
   skip?: number[];
+  /**
+   * Segments wound the other way round. A string that comes back over a stretch it already covered
+   * (down a post, then back up it) would otherwise lie on top of itself; wound the other way, the two
+   * passes cross in X's.
+   */
+  cross?: number[];
 }
 
 export const MAX_COIL_RADIUS = 0.5;
@@ -60,6 +68,8 @@ export interface LayoutConfig {
   controllers: ControllerConfig[];
   runs: RunConfig[];
   groups?: Record<string, GroupConfig>;
+  /** Video screens, keyed by screen id. Each is also a group named "screen:<id>". */
+  screens?: Record<string, ScreenConfig>;
 }
 
 export interface Layout {
@@ -76,6 +86,8 @@ export interface Layout {
   groups: Map<string, Uint8Array>;
   /** Per-pixel weights 0..1 for feathered groups (absent for hard-edged ones). */
   groupWeights: Map<string, Float32Array>;
+  /** Where each light sits on each screen, by screen id. */
+  screens: Map<string, ScreenMap>;
   bounds: { min: Vec3; max: Vec3 };
 }
 
@@ -116,6 +128,7 @@ function coilPath(points: Vec3[], coil: CoilConfig, runId: string): Vec3[] {
   if (!(radius > 0 && radius <= MAX_COIL_RADIUS)) throw new LayoutError(`run "${runId}" coil radius must be between 0 and ${MAX_COIL_RADIUS} m`);
   if (!(pitch > 0)) throw new LayoutError(`run "${runId}" coil pitch must be more than 0`);
   const skip = new Set(coil.skip ?? []);
+  const cross = new Set(coil.cross ?? []);
   const out: Vec3[] = [];
   for (let s = 0; s + 1 < points.length; s++) {
     const a = points[s]!, b = points[s + 1]!;
@@ -130,9 +143,10 @@ function coilPath(points: Vec3[], coil: CoilConfig, runId: string): Vec3[] {
     const vl = Math.hypot(...v); v = [v[0] / vl, v[1] / vl, v[2] / vl];
     const u: Vec3 = [t[1] * v[2] - t[2] * v[1], t[2] * v[0] - t[0] * v[2], t[0] * v[1] - t[1] * v[0]];
     const turns = Math.max(1, Math.round(len / pitch));
+    const dir = cross.has(s) ? -1 : 1;
     const steps = turns * COIL_STEPS;
     for (let i = s === 0 ? 0 : 1; i <= steps; i++) {
-      const f = i / steps, ang = 2 * Math.PI * turns * f;
+      const f = i / steps, ang = dir * 2 * Math.PI * turns * f;
       const c = Math.cos(ang) * radius, sn = Math.sin(ang) * radius;
       out.push([a[0] + d[0] * f + v[0] * c + u[0] * sn, a[1] + d[1] * f + v[1] * c + u[1] * sn, a[2] + d[2] * f + v[2] * c + u[2] * sn]);
     }
@@ -206,8 +220,8 @@ export function buildLayout(config: LayoutConfig): Layout {
   const all = new Uint8Array(count).fill(1);
   groups.set('all', all);
   for (const [name, g] of Object.entries(config.groups ?? {})) {
-    // "all" and "run:<id>" are made here; a saved group with one of those names would silently replace it.
-    if (name === 'all' || name.startsWith('run:')) throw new LayoutError(`"${name}" can't be used as a group name`);
+    // "all", "run:<id>" and "screen:<id>" are made here; a saved group with one of those names would silently replace it.
+    if (name === 'all' || name.startsWith('run:') || name.startsWith('screen:')) throw new LayoutError(`"${name}" can't be used as a group name`);
     const m = new Uint8Array(count);
     for (const r of g.runs ?? []) {
       const ids = runPixels.get(r);
@@ -234,7 +248,23 @@ export function buildLayout(config: LayoutConfig): Layout {
     groups.set(`run:${id}`, m);
   }
 
-  return { config, count, positions, normalized, mapped, controllerOffset, groups, groupWeights, bounds: { min, max } };
+  // Every screen is also a group named "screen:<id>", feathered like any other group.
+  const screens = new Map<string, ScreenMap>();
+  for (const [id, sc] of Object.entries(config.screens ?? {})) {
+    checkScreen(id, sc);
+    const map = mapScreen(sc, positions, mapped);
+    const m = screenMembers(sc, map, count);
+    const feather = sc.feather ?? 0;
+    if (feather > 0) {
+      const w = featherWeights(m, positions, mapped, feather);
+      for (let i = 0; i < count; i++) if (w[i]! > 0) m[i] = 1;
+      groupWeights.set(`screen:${id}`, w);
+    }
+    screens.set(id, map);
+    groups.set(`screen:${id}`, m);
+  }
+
+  return { config, count, positions, normalized, mapped, controllerOffset, groups, groupWeights, screens, bounds: { min, max } };
 }
 
 /**

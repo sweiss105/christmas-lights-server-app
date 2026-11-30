@@ -1,6 +1,8 @@
 import FastNoiseLite from 'fastnoise-lite';
 import { clamp01, hsv, lerp, parseColor } from './color.js';
 import type { Layout } from './layout.js';
+import type { MediaLibrary } from './video/media.js';
+import { videoEffect } from './video/effect.js';
 import { WLED_EFFECTS } from './wled/index.js';
 import { checkPaletteStops } from './wled/stops.js';
 
@@ -15,19 +17,31 @@ export type ParamSpec =
   | { key: string; label: string; type: 'stops'; default: null }
   | { key: string; label: string; type: 'boolean'; default: boolean }
   /** Free text, cut to `maxLength` characters (default 64, WLED's WLED_MAX_SEGNAME_LEN). */
-  | { key: string; label: string; type: 'text'; default: string; maxLength?: number };
+  | { key: string; label: string; type: 'text'; default: string; maxLength?: number }
+  /** The id of a screen (see screens.ts); '' = none. */
+  | { key: string; label: string; type: 'screen'; default: string }
+  /** The id of an uploaded video; '' = none. */
+  | { key: string; label: string; type: 'video'; default: string };
 
 /** Default maximum length of a `text` param (WLED_MAX_SEGNAME_LEN). */
 export const TEXT_MAX_LENGTH = 64;
 
 /** Groups for the effect picker. */
-export type EffectCategory = 'Basic' | 'Chase & Running' | 'Twinkle & Sparkle' | 'Fire & Fireworks' | 'Noise & Flow' | 'Waves & Patterns' | '2D' | 'Particles';
-export const EFFECT_CATEGORIES: EffectCategory[] = ['Basic', 'Chase & Running', 'Twinkle & Sparkle', 'Fire & Fireworks', 'Noise & Flow', 'Waves & Patterns', '2D', 'Particles'];
+export type EffectCategory = 'Basic' | 'Chase & Running' | 'Twinkle & Sparkle' | 'Fire & Fireworks' | 'Noise & Flow' | 'Waves & Patterns' | '2D' | 'Particles' | 'Video';
+export const EFFECT_CATEGORIES: EffectCategory[] = ['Basic', 'Chase & Running', 'Twinkle & Sparkle', 'Fire & Fireworks', 'Noise & Flow', 'Waves & Patterns', '2D', 'Particles', 'Video'];
 
 export type Params = Record<string, unknown>;
 
 /** Writes linear RGB floats (0..1) for every pixel into `out` (length count*3). */
 export type RenderFn = (t: number, out: Float32Array) => void;
+
+/** What the engine hands an effect when it makes one. */
+export interface EffectContext {
+  media: MediaLibrary;
+  layerId: string;
+  /** Engine time (s) at which the layer started. Always set by the time the render function runs. */
+  start(): number;
+}
 
 export interface EffectDef {
   id: string;
@@ -37,7 +51,7 @@ export interface EffectDef {
   /** Name of the WLED effect this one recreates or ports (ports live in src/wled/), if any. */
   wled?: string;
   params: ParamSpec[];
-  create(params: Params, layout: Layout): RenderFn;
+  create(params: Params, layout: Layout, ctx: EffectContext): RenderFn;
 }
 
 /** Fill in defaults and coerce/validate values against the spec. */
@@ -74,6 +88,11 @@ export function resolveParams(def: EffectDef, input: Params = {}): Params {
         break;
       case 'boolean':
         if (typeof v !== 'boolean') throw new Error(`${def.id}.${p.key} must be true or false`);
+        out[p.key] = v;
+        break;
+      case 'screen':
+      case 'video':
+        if (typeof v !== 'string') throw new Error(`${def.id}.${p.key} must be text`);
         out[p.key] = v;
         break;
       case 'text': {
@@ -276,5 +295,5 @@ const ripple: EffectDef = {
 };
 
 export const EFFECTS: Record<string, EffectDef> = Object.fromEntries(
-  [solid, rainbow, sweep, twinkle, noise, stripes, ripple, ...WLED_EFFECTS].map((e) => [e.id, e]),
+  [solid, rainbow, sweep, twinkle, noise, stripes, ripple, videoEffect, ...WLED_EFFECTS].map((e) => [e.id, e]),
 );

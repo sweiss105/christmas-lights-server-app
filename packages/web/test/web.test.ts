@@ -19,6 +19,20 @@ describe('clock sync', () => {
     expect(clock.synced).toBe(true);
     expect(clock.now() - local).toBeCloseTo(42, 6);
   });
+
+  it('syncs again when the server restarts (a new boot id), not for the first one seen', async () => {
+    let local = 1000, serverOffset = 500, fetches = 0;
+    const clock = new ServerClock(async () => { fetches++; return local + serverOffset; }, () => local);
+    await clock.sync(1);
+    clock.noteBoot('a');
+    clock.noteBoot('a');
+    expect(fetches).toBe(1);
+    serverOffset = -990; // the restarted server's clock starts again near 0
+    clock.noteBoot('b');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetches).toBeGreaterThan(1);
+    expect(clock.now()).toBeCloseTo(10, 6);
+  });
 });
 
 describe('latestWins', () => {

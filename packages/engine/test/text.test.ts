@@ -1,3 +1,4 @@
+import { testCtx } from './ctx.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildLayout, EFFECTS, resolveParams, type LayoutConfig } from '../src/index.js';
 import { FontManager } from '../src/wled/fonts.js';
@@ -13,7 +14,7 @@ const grid = buildLayout({
 } satisfies LayoutConfig);
 
 function frame(params: Record<string, unknown>, t: number): number[] {
-  const r = fx.create(resolveParams(fx, params), grid);
+  const r = fx.create(resolveParams(fx, params), grid, testCtx);
   const out = new Float32Array(grid.count * 3);
   r(t, out);
   return [...out];

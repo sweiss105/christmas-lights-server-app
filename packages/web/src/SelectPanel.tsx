@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { buildLayout, type LayoutConfig } from '@xmas/engine';
 import { api } from './api';
+import { addLights, removeLights } from './screenOps';
 import { aboveHeight, combine, endsOfRuns, everyNth, invert, selectAll, sideOf, type SelectMode, type Selection } from './selection';
 import type { SelectTool } from './SelectionOverlay';
 import type { Show } from './useShow';
@@ -34,15 +35,19 @@ export function SelectTools({ show, selection, onSelection, tool, onTool, mode, 
   const [height, setHeight] = useState(1);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  const screens = Object.entries(config.screens ?? {});
+  const [screenPick, setScreenPick] = useState('');
+  const screenId = config.screens?.[screenPick] ? screenPick : screens[0]?.[0] ?? '';
   const apply = (picked: Selection) => onSelection(combine(selection, picked, mode));
 
   // Saved groups (excluding the run:… and "all" groups the engine makes itself).
   const groups = Object.entries(config.groups ?? {});
-  const saveGroups = async (next: LayoutConfig['groups']) => {
+  const saveLayout = async (next: LayoutConfig) => {
     setBusy(true);
-    try { await api.saveLayout({ ...config, groups: next }); await show.refresh(); } catch (e) { show.reportError(e); }
+    try { await api.saveLayout(next); await show.refresh(); } catch (e) { show.reportError(e); }
     setBusy(false);
   };
+  const saveGroups = (next: LayoutConfig['groups']) => saveLayout({ ...config, groups: next });
   /** Delete a group: first point every layer using it at all lights (Blind saves), so no scene breaks. */
   const deleteGroup = async (g: string) => {
     setBusy(true);
@@ -133,6 +138,19 @@ export function SelectTools({ show, selection, onSelection, tool, onTool, mode, 
         ))}
         {groups.length === 0 && <li className="empty">No groups yet. Select lights, name the group and Save.</li>}
       </ul>
+
+      {screens.length > 0 && (<>
+        <div className="section-head"><h3>Screen lights</h3><span className="hint-inline">which lights a video screen plays on</span></div>
+        <div className="rule-row">
+          <select value={screenId} onChange={(e) => setScreenPick(e.target.value)} aria-label="Video screen">
+            {screens.map(([id, sc]) => <option key={id} value={id}>{sc.name}</option>)}
+          </select>
+          <button className="btn small ghost" disabled={busy || !selection.size} title="Put the selected lights on this screen"
+            onClick={() => void saveLayout(addLights(config, screenId, selection))}>Add selected</button>
+          <button className="btn small ghost" disabled={busy || !selection.size} title="Take the selected lights off this screen"
+            onClick={() => void saveLayout(removeLights(config, screenId, selection))}>Remove selected</button>
+        </div>
+      </>)}
     </div>
   );
 }

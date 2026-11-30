@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { buildLayout, type LayoutConfig } from '@xmas/engine';
+import { buildLayout, type LayoutConfig, type ScreenConfig } from '@xmas/engine';
 import { api } from './api';
 import { History, type SceneEditor } from './editor';
+import { UploadTray } from './UploadTray';
+import { useVideoStarts } from './videoStarts';
+import { browserMedia } from './video/browserMedia';
 import { useDialog } from './Dialog';
 import { useSceneFlow } from './sceneFlow';
 import { appendPoint, setPoint } from './layoutOps';
@@ -16,9 +19,14 @@ import type { SelectMode, Selection } from './selection';
 import { EditorPanel } from './EditorPanel';
 import { BackupPanel } from './BackupPanel';
 import { HousePanel } from './HousePanel';
+import { VideosPanel } from './VideosPanel';
+import { ScreensPanel, type PickTool } from './ScreensPanel';
+import type { GizmoMode } from './screenGizmoMath';
+import { pickingScreenLights, updateScreen } from './screenOps';
+import { latestWins } from './latest';
 import { ControlPanel, type ControlTab } from './ControlPanel';
 import { HomePanel, WledPanel } from './SetupPanels';
-import { Preview, type CameraPreset } from './Preview';
+import { Preview, type CameraPreset, type CameraView } from './Preview';
 import { useSceneEditor, type EditMode } from './useSceneEditor';
 import { MapScreen } from './mapping/MapScreen';
 import { MapReviewPanel, useMapReview } from './mapping/MapReviewPanel';
@@ -51,12 +59,19 @@ const SETUP_RAIL: { title: string; tools: RailTool<SetupTool>[] }[] = [
     { id: 'house', label: 'House model', short: 'House', icon: 'house' },
     { id: 'map', label: 'Map lights with the camera', short: 'Map', icon: 'map' },
     { id: 'wled', label: 'WLED controllers', short: 'WLED', icon: 'wled' },
+    { id: 'videos', label: 'Videos', short: 'Videos', icon: 'video' },
+    { id: 'screens', label: 'Video screens', short: 'Screens', icon: 'screen' },
     { id: 'backups', label: 'Backups', short: 'Backups', icon: 'backups' },
     { id: 'home', label: 'Home Assistant and location', short: 'Home', icon: 'home' },
   ] },
 ];
 
+/** The app, with the video upload tray over every page. */
 export function App() {
+  return <><AppPages /><UploadTray /></>;
+}
+
+function AppPages() {
   const show = useShow();
   const { layout, scenes, status, stage } = show;
   const [route, navigate] = useRoute();
@@ -87,16 +102,31 @@ export function App() {
   const onProjector = useCallback((p: (() => Float32Array) | null) => setProjector(p ? { fn: p } : null), []);
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
   const [drawing, setDrawing] = useState(false);
+  // Setup › Video screens: the screen being placed, picking its lights, and the video shown on it in the 3D view.
+  const [selectedScreen, setSelectedScreen] = useState<string | null>(null);
+  const [pickingLights, setPickingLights] = useState(false);
+  const [lightPicker, setLightPicker] = useState<PickTool>('box');
+  const [screenVideo, setScreenVideo] = useState<string | null>(null);
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode>('move');
+  const cameraView = useRef<(() => CameraView) | null>(null);
+  const onCamera = useCallback((get: (() => CameraView) | null) => { cameraView.current = get; }, []);
+  const getCamera = useCallback(() => cameraView.current?.() ?? null, []);
   const dialog = useDialog();
   const work = useSceneEditor(show, selected, mode, setSelected);
   const editor = work.wc;
   const flow = useSceneFlow(show, work, dialog.ask, setSelected);
 
   const creating = page === 'create';
+  // Where each video layer's clip is up to. Blind plays the scene here; Live, and the stage, follow the porch.
+  const clockNow = useCallback(() => show.clock.now(), [show.clock]);
+  // The video picked in a screen's "Preview with" is fetched too, ready for showing it.
+  useEffect(() => { const v = show.videos.find((x) => x.id === screenVideo); if (v) browserMedia.load(v); }, [show.videos, screenVideo]);
+  const videoStarts = useVideoStarts(selected, useMemo(() => editor.scene.layers.map((l) => l.id), [editor.scene.layers]), clockNow);
   const setupTool = route.setupTool;
   const painting = creating && (tool === 'brush' || tool === 'erase');
   const selecting = creating && tool === 'select';
   const layoutMode = page === 'setup' && setupTool === 'strings' && !route.capture;
+  const screensMode = page === 'setup' && setupTool === 'screens' && !route.capture;
   const reviewing = page === 'setup' && setupTool === 'map' && !route.capture;
   /** The rail shows Brush or Eraser lit, following the paint tool (Option/Alt-free: the tool picked). */
   const railTool: CreateTool = painting ? (paint.tool === 'erase' ? 'erase' : 'brush') : tool;
@@ -173,13 +203,6 @@ export function App() {
   }, [creating, tool, mode]);
   useEffect(() => { if (!creating || mode === 'live') setPeek(false); }, [creating, mode]);
   useEffect(() => { if (!creating || tool === 'move') setHoldMove(false); }, [creating, tool]);
-  // Esc stops drawing points in Strings.
-  useEffect(() => {
-    if (!layoutMode || !drawing) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !typingTarget(e.target as HTMLElement)) setDrawing(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [layoutMode, drawing]);
   // [ and ] make the brush smaller and bigger while painting.
   const { brush: paintBrush, setBrush: setPaintBrush } = paint;
   useEffect(() => {
@@ -194,8 +217,24 @@ export function App() {
   }, [painting, paintBrush, setPaintBrush]);
 
   const layoutDraft = useLayoutDraft(layout);
-  const shownLayout = useLastValidLayout(layoutMode ? layoutDraft.value : layout);
-  useHistoryKeys(creating ? editor : layoutMode ? layoutDraft : null);
+  /** A handle on a screen in the 3D view is dragged: one undo step per drag (the Preview ends it). */
+  const onScreenDrag = (id: string, patch: Partial<ScreenConfig>) => layoutDraft.edit(updateScreen(layoutDraft.value, id, patch), { merge: 'screen-drag' });
+  const editingLayout = layoutMode || screensMode;
+  const shownLayout = useLastValidLayout(editingLayout ? layoutDraft.value : layout);
+  useHistoryKeys(creating ? editor : editingLayout ? layoutDraft : null);
+  useLayoutLive(show, layoutDraft, screensMode && mode === 'live');
+  /** The selected screen is in the layout shown (it may have gone: Undo, Discard, Delete). */
+  const screenShown = screensMode && selectedScreen !== null && !!shownLayout?.screens?.[selectedScreen];
+  // Picking lights is for the selected screen: it never outlives it, and stops when another is chosen.
+  const picking = screensMode && pickingScreenLights(pickingLights, shownLayout, selectedScreen);
+  useEffect(() => { setPickingLights(false); }, [selectedScreen, screenShown]);
+  // Esc stops drawing points in Strings, and picking lights in Video screens.
+  useEffect(() => {
+    if (!(layoutMode && drawing) && !picking) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !typingTarget(e.target as HTMLElement)) { setDrawing(false); setPickingLights(false); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [layoutMode, drawing, picking]);
 
   // Space the panels and bars take from the 3D view, so it centres in what's left.
   const ready = !!layout && !!status && !route.capture;
@@ -214,7 +253,7 @@ export function App() {
   const mapViews = useMappingViews(mapDemo, layoutPixels, show.reportError);
   const mapReview = useMapReview(show, mapViews, runRoles, reviewing);
   const openFilming = async () => { if (await flow.leave()) navigate({ ...route, page: 'setup', setupTool: 'map', capture: true, demo: mapDemo }); };
-  const toSetup = (t: SetupTool) => { setDrawing(false); navigate({ ...route, page: 'setup', setupTool: t, capture: false }, true); };
+  const toSetup = (t: SetupTool) => { setDrawing(false); setPickingLights(false); navigate({ ...route, page: 'setup', setupTool: t, capture: false }, true); };
   const toPage = (p: Page) => navigate({ ...route, page: p, capture: false });
 
   /** Open a stored scene from Create's picker: on the Brush or Eraser, a painting stays on them; anything else hands over to Move. */
@@ -248,14 +287,16 @@ export function App() {
 
   if (page === 'watch') return <WatchPage show={show} preset={preset} onCamera={pickCamera} onExit={() => toPage('control')} layout={shownLayout} />;
 
-  const appClass = ['app', `page-${page}`, mode === 'live' && creating ? 'live-armed' : '', phone ? 'phone' : 'desk', panel.shown ? '' : 'panel-hidden', popTool ? 'has-pop' : '', held ? 'holding-move' : ''].filter(Boolean).join(' ');
+  const appClass = ['app', `page-${page}`, mode === 'live' && (creating || screensMode) ? 'live-armed' : '', phone ? 'phone' : 'desk', panel.shown ? '' : 'panel-hidden', popTool ? 'has-pop' : '', held ? 'holding-move' : ''].filter(Boolean).join(' ');
   const closePop = () => { if (popTool) popouts.setOpen(popTool, false); };
 
   return (
     <div className={appClass} style={{ ['--inset-l' as string]: `${railInset}px`, ['--inset-r' as string]: `${panelInset}px`, ['--hold-b' as string]: `${holdInset}px` }}>
-      <Preview layout={previewLayout} scene={shownScene} diagnostic={reviewing} markers={reviewing ? mapReview.markers : null} clock={show.clock} preset={preset}
+      <Preview layout={previewLayout} scene={shownScene} videos={show.videos} starts={creating && !peek && mode === 'blind' ? videoStarts.starts : status.stage.starts} diagnostic={reviewing} markers={reviewing ? mapReview.markers : null} clock={show.clock} preset={preset}
         leftInset={railInset} rightInset={panelInset} topInset={topInset} bottomInset={bottomInset} house={show.house}
-        selection={selecting && !peek && !held ? selection : null} onProjector={(selecting || painting) ? onProjector : undefined}
+        selection={(selecting && !peek && !held) || picking ? selection : null} onProjector={(selecting || painting || picking) ? onProjector : undefined}
+        screenLights={screenShown ? selectedScreen : null}
+        screens={screensMode ? { selected: screenShown ? selectedScreen : null, mode: gizmoMode, video: screenVideo, handles: !picking, onChange: onScreenDrag, onDone: () => layoutDraft.endGesture() } : null} onCamera={screensMode ? onCamera : undefined}
         layoutEdit={layoutMode ? {
           selected: selectedRun, drawing,
           onAddPoint: (p) => { if (selectedRun) layoutDraft.edit(appendPoint(layoutDraft.value, selectedRun, p)); },
@@ -270,17 +311,21 @@ export function App() {
       {selecting && !peek && !held && projector && (
         <SelectionOverlay tool={selectTool} mode={selectModeKind} brushSize={brushSize} project={projector.fn} layoutConfig={layout} selection={selection} onChange={setSelection} />
       )}
+      {picking && projector && (
+        <SelectionOverlay tool={lightPicker} mode="replace" brushSize={brushSize} project={projector.fn} layoutConfig={shownLayout} selection={selection} onChange={setSelection} />
+      )}
       {painting && !peek && !held && projector && editor.scene.name && (
         <PaintOverlay tool={paint.tool} brush={paint.brush} look={paint.look} tint={paint.source === 'color' ? paint.color : null} project={projector.fn} editor={editor} count={layoutPixels} />
       )}
 
       <header className="topbar glass">
-        <ModeLight page={page} mode={mode} compact={phone} />
+        <ModeLight page={page} mode={mode} compact={phone} setupLive={screensMode} />
         <PageSwitch page={page} onPage={toPage} compact={phone} />
         {creating
           ? <CreateBar show={show} editor={editor} flow={flow} mode={mode} onMode={setMode} selected={selected} phone={phone} onFullScreen={fullScreen} onBackups={() => toSetup('backups')}
               onOpenScene={(n) => void openScene(n)} />
-          : <ShowBar show={show} phone={phone} onFullScreen={fullScreen} onBackups={() => toSetup('backups')} />}
+          : <ShowBar show={show} phone={phone} onFullScreen={fullScreen} onBackups={() => toSetup('backups')}
+              modeSwitch={screensMode ? <ModeSwitch mode={mode} onMode={setMode} what="layout" /> : null} />}
       </header>
 
       {creating && <Rail label="Tools" sections={CREATE_RAIL} value={railTool} onPick={(t) => void clickTool(t)} expanded={(t) => (POPOUT_TOOLS.has(t) ? popTool === t : undefined)} />}
@@ -302,7 +347,7 @@ export function App() {
         creating ? (
           painting
             ? <PaintPanel show={show} editor={editor} paint={paint} mode={mode} onHide={hidePanel} />
-            : <EditorPanel show={show} editor={editor} flow={flow} mode={mode} onHide={hidePanel} />
+            : <EditorPanel show={show} editor={editor} flow={flow} mode={mode} onRestartVideo={videoStarts.restart} onHide={hidePanel} />
         ) : page === 'control' ? (
           <ControlPanel show={show} flow={flow} editor={editor} ask={dialog.ask} tab={controlTab} onTab={setControlTab}
             onEdit={(n) => void editScene(n)} onNew={() => void newScene()} onHide={hidePanel} />
@@ -311,6 +356,12 @@ export function App() {
         ) : setupTool === 'house' ? <HousePanel show={show} onHide={hidePanel} />
           : setupTool === 'map' ? <MapReviewPanel show={show} review={mapReview} views={mapViews} roles={runRoles} setRole={setRunRole} layoutDraft={layoutDraft} onCamera={() => void openFilming()} onHide={hidePanel} />
           : setupTool === 'wled' ? <WledPanel show={show} onHide={hidePanel} />
+          : setupTool === 'videos' ? <VideosPanel show={show} ask={dialog.ask} onHide={hidePanel} />
+          : setupTool === 'screens' ? (
+            <ScreensPanel show={show} draft={layoutDraft} ask={dialog.ask} onHide={hidePanel} selectedScreen={selectedScreen}
+              onSelectScreen={setSelectedScreen} selection={selection} picking={picking} onPickLights={setPickingLights} pickTool={lightPicker} onPickTool={setLightPicker}
+              previewVideo={screenVideo} onPreviewVideo={setScreenVideo} camera={getCamera} gizmoMode={gizmoMode} onGizmoMode={setGizmoMode} />
+          )
           : setupTool === 'backups' ? <BackupPanel show={show} onHide={hidePanel} />
           : <HomePanel show={show} onHide={hidePanel} onSchedule={() => { setControlTab('schedule'); toPage('control'); }} />
       )}
@@ -332,7 +383,8 @@ export function App() {
         ? <div className="caption peek-label" role="status">Showing the porch while you hold</div>
         : held ? <div className="caption peek-label move-label" role="status">Moving the view · let go for the {TOOL_NAMES[railTool]}</div>
         : <Caption page={page} show={show} selected={selected} editor={editor} mode={mode} tool={tool} paintTool={paint.tool} hasLook={!!paint.look}
-            selectTool={selectTool} selectionSize={selection.size} setupTool={setupTool} drawing={drawing} showMapped={mapReview.showMapped} />}
+            selectTool={selectTool} selectionSize={selection.size} setupTool={setupTool} drawing={drawing} showMapped={mapReview.showMapped}
+            picking={picking ? lightPicker : null} screenShown={screenShown} />}
       {!phone && <Health show={show} />}
       {!show.connected && <div className="banner warn" role="status">Lost connection to the lights server. Retrying…</div>}
       {show.error && (
@@ -404,12 +456,13 @@ function CreateBar({ show, editor, flow, mode, onMode, selected, phone, onFullSc
   );
 }
 
-/** Control's and Setup's top bar: brightness, streaming, Blackout and ⋯. */
-function ShowBar({ show, phone, onFullScreen, onBackups }: { show: Show; phone: boolean; onFullScreen: () => void; onBackups: () => void }) {
+/** Control's and Setup's top bar: brightness, streaming, Blackout and ⋯ (and Blind/Live, for the Setup tools that follow it). */
+function ShowBar({ show, phone, onFullScreen, onBackups, modeSwitch }: { show: Show; phone: boolean; onFullScreen: () => void; onBackups: () => void; modeSwitch?: React.ReactNode }) {
   return (
     <>
       {!phone && <StagePill show={show} />}
       <div className="spacer" />
+      {!phone && modeSwitch}
       {!phone && <>
         <Brightness show={show} />
         <StreamingSwitch show={show} />
@@ -418,7 +471,7 @@ function ShowBar({ show, phone, onFullScreen, onBackups }: { show: Show; phone: 
       <MoreMenu>
         {(close) => (
           <>
-            {phone && <><StagePill show={show} /><Brightness show={show} /><StreamingSwitch show={show} /></>}
+            {phone && <>{modeSwitch && <div className="more-row">{modeSwitch}</div>}<StagePill show={show} /><Brightness show={show} /><StreamingSwitch show={show} /></>}
             <button className="menu-item" onClick={() => { close(); onFullScreen(); }}><FullScreenIcon /> Full-screen display</button>
             <button className="menu-item" onClick={() => { close(); onBackups(); }}>Backups…</button>
           </>
@@ -428,14 +481,16 @@ function ShowBar({ show, phone, onFullScreen, onBackups }: { show: Show; phone: 
   );
 }
 
-function ModeSwitch({ mode, onMode }: { mode: EditMode; onMode: (m: EditMode) => void }) {
+/** Blind or Live. `what` is being edited: a scene (Create) or the layout (Setup › Video screens). */
+function ModeSwitch({ mode, onMode, what = 'scene' }: { mode: EditMode; onMode: (m: EditMode) => void; what?: 'scene' | 'layout' }) {
   const live = mode === 'live';
   return (
     <div className="segmented mode" role="radiogroup" aria-label="Edit mode">
       <button role="radio" aria-checked={!live} className={!live ? 'active blind' : ''} onClick={() => onMode('blind')}
         title="Blind: edits stay in this browser until you save. The porch doesn’t change.">Blind</button>
       <button role="radio" aria-checked={live} className={live ? 'active live' : ''} onClick={() => onMode('live')}
-        title="Live: the porch shows the scene you’re editing as you edit it. Nothing is stored until you save.">Live</button>
+        title={what === 'layout' ? 'Live: the porch follows the screens as you place them, so you can line a video up on the house. Nothing is stored until you save.'
+          : 'Live: the porch shows the scene you’re editing as you edit it. Nothing is stored until you save.'}>Live</button>
     </div>
   );
 }
@@ -546,7 +601,7 @@ function WatchPage({ show, layout, preset, onCamera, onExit }: { show: Show; lay
   }, [onExit]);
   return (
     <div className={`app page-watch ${idle ? 'idle' : ''}`}>
-      <Preview layout={layout} scene={show.stage} clock={show.clock} preset={preset} house={show.house} />
+      <Preview layout={layout} scene={show.stage} videos={show.videos} starts={s.stage.starts} clock={show.clock} preset={preset} house={show.house} />
       <div className="watch-card glass" role="status">
         <ModeLight page="watch" mode="blind" compact />
         <span className="watch-scene">{s.output.enabled ? on ?? 'Blackout' : 'Streaming off'}</span>
@@ -561,9 +616,13 @@ function WatchPage({ show, layout, preset, onCamera, onExit }: { show: Show; lay
   );
 }
 
-function Caption({ page, show, selected, editor, mode, tool, paintTool, hasLook, selectTool, selectionSize, setupTool, drawing, showMapped }: {
+function Caption({ page, show, selected, editor, mode, tool, paintTool, hasLook, selectTool, selectionSize, setupTool, drawing, showMapped, picking, screenShown }: {
   page: Page; show: Show; selected: string | null; editor: WorkingCopy; mode: EditMode; tool: CreateTool; paintTool: string; hasLook: boolean;
   selectTool: SelectTool; selectionSize: number; setupTool: SetupTool; drawing: boolean; showMapped: boolean;
+  /** Picking a screen's lights with this tool (Video screens). */
+  picking: PickTool | null;
+  /** A screen is selected, so the lights show which are on it. */
+  screenShown: boolean;
 }) {
   const status = show.status!;
   let text: string | null = null;
@@ -579,6 +638,12 @@ function Caption({ page, show, selected, editor, mode, tool, paintTool, hasLook,
   } else if (page === 'setup') {
     if (setupTool === 'strings') text = drawing ? 'Drawing: tap on the house to add points to the end of the run' : 'Strings: drag the white handles; green is the start of the run, red the end';
     else if (setupTool === 'map') text = `Mapping results: ${showMapped ? 'with the measured positions (not saved yet)' : 'the layout as saved'}`;
+    else if (setupTool === 'screens') {
+      text = picking ? `Pick lights: ${picking === 'lasso' ? 'draw around lights' : 'drag a box around lights'} · ${selectionSize} selected`
+        : screenShown ? 'Video screens: dim white lights are on the screen, green added by hand, red taken off'
+        : 'Video screens: add a screen, or pick one to place it';
+      if (mode === 'live') text += status.output.enabled ? ' · Live: the porch follows your changes' : ' · Live: streaming is off';
+    }
     cls = 'layout';
   }
   if (!text) return null;
@@ -708,6 +773,31 @@ function useLayoutDraft(saved: LayoutConfig | null): History<LayoutConfig> {
     last.current = key;
   }, [saved, draft]);
   return draft;
+}
+
+/**
+ * Setup's Live (Video screens): the porch shows the layout being edited as it changes, so a screen can
+ * be lined up on the real house. Nothing is stored. The saved layout comes back when Live goes off,
+ * the tool closes, or the edits are discarded or saved. A layout that doesn't build yet (a number
+ * half-typed) isn't sent; the porch keeps the last one.
+ */
+function useLayoutLive(show: Show, draft: History<LayoutConfig>, on: boolean) {
+  // One queue for both calls, so ending the preview can't be overtaken by a preview still waiting to go.
+  const send = useMemo(() => latestWins((l: LayoutConfig | null) => (l ? api.previewLayout(l) : api.endLayoutPreview()), show.reportError), [show.reportError]);
+  const previewing = useRef(false);
+  const saved = show.layout;
+  const value = draft.value;
+  useEffect(() => {
+    const want = on && saved && JSON.stringify(value) !== JSON.stringify(saved) ? value : null;
+    if (want) {
+      try { buildLayout(want); } catch { return; }
+      previewing.current = true;
+      send(want);
+    } else if (previewing.current) {
+      previewing.current = false;
+      send(null);
+    }
+  }, [on, value, saved, send]);
 }
 
 /**

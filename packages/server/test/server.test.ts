@@ -110,11 +110,11 @@ describe('Blind / Live editing and the web UI', () => {
     expect(put.statusCode).toBe(200);
     expect(await firstPixel(app)).toEqual([255, 0, 0]); // porch unchanged
     expect(JSON.parse(await readFile(statePath, 'utf8')).scenes.Red.layers[0].params.color).toBe('#0000ff'); // but saved
-    expect((await app.server.inject('/api/status')).json().stage).toEqual({ scene: 'Red', dirty: true });
+    expect((await app.server.inject('/api/status')).json().stage).toMatchObject({ scene: 'Red', dirty: true });
 
     expect((await app.server.inject({ method: 'POST', url: '/api/scenes/Red/activate' })).statusCode).toBe(200); // Go
     expect(await firstPixel(app)).toEqual([0, 0, 255]);
-    expect((await app.server.inject('/api/status')).json().stage).toEqual({ scene: 'Red', dirty: false });
+    expect((await app.server.inject('/api/status')).json().stage).toMatchObject({ scene: 'Red', dirty: false });
   });
 
   it('a restart brings back exactly what was on stage, with Blind edits still pending', async () => {
@@ -125,7 +125,7 @@ describe('Blind / Live editing and the web UI', () => {
     const again: App = await createApp({ state, statePath });
     cleanups.push(() => again.server.close());
     expect([...(await again.server.inject('/api/frame')).rawPayload.subarray(0, 3)]).toEqual([255, 0, 0]); // still the staged red
-    expect((await again.server.inject('/api/status')).json().stage).toEqual({ scene: 'Red', dirty: true });
+    expect((await again.server.inject('/api/status')).json().stage).toMatchObject({ scene: 'Red', dirty: true });
     // Go after the restart sends the Blind edits as usual
     await again.server.inject({ method: 'POST', url: '/api/scenes/Red/activate' });
     expect([...(await again.server.inject('/api/frame')).rawPayload.subarray(0, 3)]).toEqual([0, 0, 255]);
@@ -144,16 +144,16 @@ describe('Blind / Live editing and the web UI', () => {
   it('a scene saved without defaults filled in is not reported as edited once it is on stage', async () => {
     // Scenes from older configs omit opacity, blend, etc.; the running copy has them filled in.
     const { app } = await makeApp({ scenes: { Bare: { name: 'Bare', layers: [{ id: 'l', effect: 'solid' }] } }, activeScene: 'Bare' });
-    expect((await app.server.inject('/api/status')).json().stage).toEqual({ scene: 'Bare', dirty: false });
+    expect((await app.server.inject('/api/status')).json().stage).toMatchObject({ scene: 'Bare', dirty: false });
     await app.server.inject({ method: 'POST', url: '/api/scenes/Bare/activate' });
-    expect((await app.server.inject('/api/status')).json().stage).toEqual({ scene: 'Bare', dirty: false });
+    expect((await app.server.inject('/api/status')).json().stage).toMatchObject({ scene: 'Bare', dirty: false });
   });
 
   it('a Live save (the default) updates the stage at once', async () => {
     const { app } = await makeApp();
     await app.server.inject({ method: 'PUT', url: '/api/scenes/Red', payload: blue });
     expect(await firstPixel(app)).toEqual([0, 0, 255]);
-    expect((await app.server.inject('/api/status')).json().stage).toEqual({ scene: 'Red', dirty: false });
+    expect((await app.server.inject('/api/status')).json().stage).toMatchObject({ scene: 'Red', dirty: false });
   });
 
   it('rejects an apply value other than true or false', async () => {

@@ -47,9 +47,20 @@ export function reverseRun(l: LayoutConfig, id: string): LayoutConfig {
     (seg) => [(r.points?.length ?? 1) - 2 - seg]));
 }
 
-/** Keep a coil's straight (skipped) segments on the same stretch of rail when points change. */
-const remapSkip = (r: RunConfig, f: (seg: number) => number[]): RunConfig =>
-  r.coil?.skip?.length ? { ...r, coil: { ...r.coil, skip: [...new Set(r.coil.skip.flatMap(f))].filter((n) => n >= 0).sort((a, b) => a - b) } } : r;
+/**
+ * Keep a coil's straight (skipped) and wound-the-other-way (crossed) segments on the same stretch of
+ * rail when points change. `f` maps an old segment to its new ones, given the list it is in.
+ */
+const remapSkip = (r: RunConfig, f: (seg: number, list: number[]) => number[]): RunConfig => {
+  if (!r.coil) return r;
+  const coil = { ...r.coil };
+  for (const k of ['skip', 'cross'] as const) {
+    const list = coil[k];
+    if (!list?.length) continue;
+    coil[k] = [...new Set(list.flatMap((seg) => f(seg, list)))].filter((n) => n >= 0).sort((a, b) => a - b);
+  }
+  return { ...r, coil };
+};
 
 const pts = (r: RunConfig): Vec3[] => (r.points ?? []).map((p) => [...p] as Vec3);
 const round = (v: number) => Math.round(v * 1000) / 1000;
@@ -82,14 +93,13 @@ export function removePoint(l: LayoutConfig, id: string, i: number): LayoutConfi
     const n = ps.length;
     if (n < 2) return r;
     ps.splice(i, 1);
-    const skip = new Set(r.coil?.skip ?? []);
     // Segment s joins points s and s+1. Dropping an end point drops its segment; dropping a middle
-    // point joins segments i-1 and i, which stays straight only if both were.
-    return remapSkip({ ...r, points: ps }, (seg) => {
+    // point joins segments i-1 and i, which stays straight (or crossed) only if both were.
+    return remapSkip({ ...r, points: ps }, (seg, list) => {
       if (i === 0) return seg === 0 ? [] : [seg - 1];
       if (i === n - 1) return seg === n - 2 ? [] : [seg];
       if (seg < i - 1) return [seg];
-      if (seg === i - 1 || seg === i) return skip.has(i - 1) && skip.has(i) ? [i - 1] : [];
+      if (seg === i - 1 || seg === i) return list.includes(i - 1) && list.includes(i) ? [i - 1] : [];
       return [seg - 1];
     });
   });

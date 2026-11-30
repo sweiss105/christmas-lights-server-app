@@ -1,3 +1,4 @@
+import { testCtx } from './ctx.js';
 import { describe, expect, it } from 'vitest';
 import { buildLayout, EFFECTS, resolveParams } from '../src/index.js';
 import { setMillis, setRandomSource } from '../src/wled/math.js';
@@ -192,7 +193,7 @@ describe('PS effects', () => {
   it.each(PS_IDS)('%s lights something up within 10 s', (id) => {
     const fx = EFFECTS[id]!;
     const l = fx.params.some((p) => p.key === 'mapping') ? porch : square; // 2D effects: every cell of the grid
-    const r = fx.create(resolveParams(fx, {}), l);
+    const r = fx.create(resolveParams(fx, {}), l, testCtx);
     const out = new Float32Array(l.count * 3);
     let lit = 0;
     for (let t = 0.5; t <= 10 && !lit; t += 0.5) {
@@ -205,7 +206,7 @@ describe('PS effects', () => {
   it.each(PS_IDS)('%s renders a 64x64 grid fast enough', (id) => {
     const fx = EFFECTS[id]!;
     const p = resolveParams(fx, {});
-    const r = fx.create(p, square), out = new Float32Array(square.count * 3);
+    const r = fx.create(p, square, testCtx), out = new Float32Array(square.count * 3);
     r(20, out);
     const t0 = performance.now();
     for (let k = 1; k <= 40; k++) r(20 + k / 40, out);
@@ -236,7 +237,7 @@ describe('PS effects, heavy settings', () => {
   it.each(cases)('%s %j stays within budget', (id, params, where, budget = 4) => {
     const fx = EFFECTS[id]!;
     const l = where === 'square' ? square : porch;
-    const r = fx.create(resolveParams(fx, params), l), out = new Float32Array(l.count * 3);
+    const r = fx.create(resolveParams(fx, params), l, testCtx), out = new Float32Array(l.count * 3);
     // t = 20..21: one simulation running (in the last 5 s of a window the next window's warm-up runs alongside,
     // doubling the cost; the catalogue test measures the same single-simulation case)
     r(20, out);
