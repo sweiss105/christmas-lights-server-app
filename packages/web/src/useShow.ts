@@ -72,6 +72,7 @@ export function useShow(): Show {
       // Someone else changed something (another tab, the tablet): load it, so this tab doesn't
       // carry on from a stale copy and overwrite their work with its next save.
       if (s.rev) {
+        clockRef.current.noteBoot(s.rev.boot); // a restarted server's clock starts again near 0
         const key = `${s.rev.boot}:${s.rev.n}`;
         const first = revKey.current === null;
         if (key !== revKey.current) {
