@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { CameraControls, Grid, Line } from '@react-three/drei';
 import * as THREE from 'three';
-import { buildLayout, Engine, hsv, type Layout, type LayoutConfig, type SceneConfig, type Vec3 } from '@xmas/engine';
+import { buildLayout, Engine, hsv, type Layout, type LayoutConfig, type SceneConfig, type ScreenConfig, type Vec3 } from '@xmas/engine';
 import { browserMedia, loadSceneVideos } from './video/browserMedia';
 import { runHue } from './layoutColors';
 import type { ServerClock } from './clock';
@@ -12,6 +12,8 @@ import { fitPoints, framingKey, shouldReframe, viewPoints, VIEW_ANGLES, type Box
 import { clusterLights, glowColors } from './glow';
 import { createGlowUniforms, type GlowUniforms } from './glowMaterial';
 import { screenLightColors } from './screenOps';
+import { ScreenGizmo, ScreenOutline } from './ScreenGizmo';
+import type { GizmoMode } from './screenGizmoMath';
 
 export type CameraPreset = View;
 
@@ -47,8 +49,22 @@ interface PreviewProps {
   markers?: { positions: Float32Array; colors: Float32Array } | null;
   /** Show this screen's lights (see screenLightColors) instead of the scene. */
   screenLights?: string | null;
+  /** Setup › Video screens: show the screens, with handles on the selected one. */
+  screens?: ScreensView | null;
   /** Receives a function that says where the camera is now. */
   onCamera?: (get: (() => CameraView) | null) => void;
+}
+
+export interface ScreensView {
+  selected: string | null;
+  mode: GizmoMode;
+  /** The video id shown on the selected screen (nothing is saved). */
+  video: string | null;
+  /** Handles work (not while lights are being picked). */
+  handles: boolean;
+  onChange: (id: string, patch: Partial<ScreenConfig>) => void;
+  /** A drag ended. */
+  onDone: () => void;
 }
 
 export interface LayoutEdit {
@@ -63,7 +79,7 @@ const BACKGROUND = '#06080d';
 const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The 3D preview: the porch's pixels, rendered in the browser by the same engine as the porch. */
-export function Preview({ layout, scene, clock, videos, starts, preset, leftInset = 0, rightInset = 0, topInset = 0, bottomInset = 0, house, layoutEdit, selection, onProjector, diagnostic, markers, screenLights, onCamera }: PreviewProps) {
+export function Preview({ layout, scene, clock, videos, starts, preset, leftInset = 0, rightInset = 0, topInset = 0, bottomInset = 0, house, layoutEdit, selection, onProjector, diagnostic, markers, screenLights, screens, onCamera }: PreviewProps) {
   const built = useMemo(() => buildLayout(layout), [layout]);
   const diag = useMemo(() => (layoutEdit ? { config: layout, selected: layoutEdit.selected } : diagnostic ? { config: layout, selected: null } : null), [layoutEdit, diagnostic, layout]);
   const fixed = useMemo(() => (screenLights && !diag ? screenLightColors(built, screenLights) : null), [built, screenLights, diag]);
@@ -93,11 +109,34 @@ export function Preview({ layout, scene, clock, videos, starts, preset, leftInse
       {markers && <Markers markers={markers} />}
       {layoutEdit && <LayoutTools layout={layout} edit={layoutEdit} />}
       {selection && <SelectionHighlight layout={built} selection={selection} />}
+      {screens && <Screens layout={layout} view={screens} clock={clock} />}
       {onProjector && <Projector layout={built} onProjector={onProjector} />}
       <Camera layout={built} preset={preset} insets={insets} house={showHouse ? houseBounds : null} />
       {onCamera && <CameraProbe onCamera={onCamera} />}
       <ViewOffset {...insets} />
     </Canvas>
+  );
+}
+
+/** Setup › Video screens: the selected screen with its handles, the others as faint outlines. */
+function Screens({ layout, view, clock }: { layout: LayoutConfig; view: ScreensView; clock: ServerClock }) {
+  const t = useMemo(() => () => clock.now(), [clock]);
+  const { selected, video, onChange } = view;
+  const frame = video ? browserMedia.video(video) : undefined;
+  // Re-read until the video has loaded.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!video || browserMedia.loaded(video)) return;
+    const id = setInterval(() => { if (browserMedia.loaded(video)) { clearInterval(id); tick((n) => n + 1); } }, 250);
+    return () => clearInterval(id);
+  }, [video]);
+  const onSelectedChange = useMemo(() => (patch: Partial<ScreenConfig>) => { if (selected) onChange(selected, patch); }, [selected, onChange]);
+  return (
+    <>
+      {Object.entries(layout.screens ?? {}).map(([id, s]) => id === selected
+        ? <ScreenGizmo key={id} screen={s} frame={frame} t={t} handles={view.handles} mode={view.mode} onChange={onSelectedChange} onDone={view.onDone} />
+        : <ScreenOutline key={id} screen={s} />)}
+    </>
   );
 }
 

@@ -10,6 +10,7 @@ import type { CameraView } from './Preview';
 import { addLights, addScreen, faceViewpoint, removeLights, removeScreen, scenesAfterScreenRemoved, updateScreen } from './screenOps';
 import type { Selection } from './selection';
 import type { Show } from './useShow';
+import type { GizmoMode } from './screenGizmoMath';
 
 /** How lights are picked for a screen: a box or a lasso drawn over the 3D view. */
 export type PickTool = 'box' | 'lasso';
@@ -32,6 +33,9 @@ interface Props {
   onPreviewVideo: (id: string | null) => void;
   /** Where the 3D view's camera is now; null before the view is ready. */
   camera: () => CameraView | null;
+  /** What the handles on the screen in the 3D view do. */
+  gizmoMode: GizmoMode;
+  onGizmoMode: (m: GizmoMode) => void;
   onHide?: () => void;
 }
 
@@ -41,7 +45,7 @@ const tenth = (v: Vec3): Vec3 => v.map((n) => Math.round(n * 10) / 10 + 0) as Ve
 const num = (v: string, fallback: number) => (v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback);
 
 /** Setup › Video screens: the screens videos play on, where they sit, and which lights they cover. */
-export function ScreensPanel({ show, draft, ask, selectedScreen, onSelectScreen, selection, picking, onPickLights, pickTool, onPickTool, previewVideo, onPreviewVideo, camera, onHide }: Props) {
+export function ScreensPanel({ show, draft, ask, selectedScreen, onSelectScreen, selection, picking, onPickLights, pickTool, onPickTool, previewVideo, onPreviewVideo, camera, gizmoMode, onGizmoMode, onHide }: Props) {
   const l = draft.value;
   const built = useMemo(() => {
     try { return { layout: buildLayout(l), error: null }; } catch (e) { return { layout: null, error: (e as Error).message }; }
@@ -153,16 +157,16 @@ export function ScreensPanel({ show, draft, ask, selectedScreen, onSelectScreen,
       {screen && selectedScreen && (
         <ScreenSettings key={selectedScreen} show={show} draft={draft} id={selectedScreen} screen={screen} lights={lightCount(selectedScreen)}
           selection={selection} picking={picking} onPickLights={onPickLights} pickTool={pickTool} onPickTool={onPickTool}
-          previewVideo={previewVideo} onPreviewVideo={onPreviewVideo} camera={camera} />
+          previewVideo={previewVideo} onPreviewVideo={onPreviewVideo} camera={camera} gizmoMode={gizmoMode} onGizmoMode={onGizmoMode} />
       )}
     </aside>
   );
 }
 
-function ScreenSettings({ show, draft, id, screen: s, lights, selection, picking, onPickLights, pickTool, onPickTool, previewVideo, onPreviewVideo, camera }: {
+function ScreenSettings({ show, draft, id, screen: s, lights, selection, picking, onPickLights, pickTool, onPickTool, previewVideo, onPreviewVideo, camera, gizmoMode, onGizmoMode }: {
   show: Show; draft: History<LayoutConfig>; id: string; screen: ScreenConfig; lights: number | undefined;
   selection: Selection; picking: boolean; onPickLights: (on: boolean) => void; pickTool: PickTool; onPickTool: (t: PickTool) => void;
-  previewVideo: string | null; onPreviewVideo: (id: string | null) => void; camera: () => CameraView | null;
+  previewVideo: string | null; onPreviewVideo: (id: string | null) => void; camera: () => CameraView | null; gizmoMode: GizmoMode; onGizmoMode: (m: GizmoMode) => void;
 }) {
   const edit = (patch: Partial<ScreenConfig>, merge?: string) => draft.edit(updateScreen(draft.value, id, patch), merge ? { merge: `${id}.${merge}` } : {});
   const end = () => draft.endGesture();
@@ -213,6 +217,14 @@ function ScreenSettings({ show, draft, id, screen: s, lights, selection, picking
         <button className="btn small ghost" onClick={takeCameraView} title="Watch from where the 3D view's camera stands, and turn the screen to face it">Use this camera view</button>
       </div>
 
+      <div className="field">
+        <span className="field-label">Handles in the 3D view</span>
+        <div className="segmented" role="radiogroup" aria-label="What the handles do">
+          {([['move', 'Move'], ['rotate', 'Rotate'], ['resize', 'Resize']] as const).map(([m, label]) => (
+            <button key={m} role="radio" aria-checked={gizmoMode === m} className={gizmoMode === m ? 'active' : ''} onClick={() => onGizmoMode(m)}>{label}</button>
+          ))}
+        </div>
+      </div>
       <div className="section-head"><h3>Place</h3><span className="hint-inline">metres and degrees</span></div>
       <div className="points">
         {xyz('Centre', s.position, ['across', 'up', 'towards street'], 0.05, 'position')}

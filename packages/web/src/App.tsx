@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { buildLayout, type LayoutConfig } from '@xmas/engine';
+import { buildLayout, type LayoutConfig, type ScreenConfig } from '@xmas/engine';
 import { api } from './api';
 import { History, type SceneEditor } from './editor';
 import { UploadTray } from './UploadTray';
@@ -21,7 +21,8 @@ import { BackupPanel } from './BackupPanel';
 import { HousePanel } from './HousePanel';
 import { VideosPanel } from './VideosPanel';
 import { ScreensPanel, type PickTool } from './ScreensPanel';
-import { pickingScreenLights } from './screenOps';
+import type { GizmoMode } from './screenGizmoMath';
+import { pickingScreenLights, updateScreen } from './screenOps';
 import { latestWins } from './latest';
 import { ControlPanel, type ControlTab } from './ControlPanel';
 import { HomePanel, WledPanel } from './SetupPanels';
@@ -106,6 +107,7 @@ function AppPages() {
   const [pickingLights, setPickingLights] = useState(false);
   const [lightPicker, setLightPicker] = useState<PickTool>('box');
   const [screenVideo, setScreenVideo] = useState<string | null>(null);
+  const [gizmoMode, setGizmoMode] = useState<GizmoMode>('move');
   const cameraView = useRef<(() => CameraView) | null>(null);
   const onCamera = useCallback((get: (() => CameraView) | null) => { cameraView.current = get; }, []);
   const getCamera = useCallback(() => cameraView.current?.() ?? null, []);
@@ -215,6 +217,8 @@ function AppPages() {
   }, [painting, paintBrush, setPaintBrush]);
 
   const layoutDraft = useLayoutDraft(layout);
+  /** A handle on a screen in the 3D view is dragged: one undo step per drag (the Preview ends it). */
+  const onScreenDrag = (id: string, patch: Partial<ScreenConfig>) => layoutDraft.edit(updateScreen(layoutDraft.value, id, patch), { merge: 'screen-drag' });
   const editingLayout = layoutMode || screensMode;
   const shownLayout = useLastValidLayout(editingLayout ? layoutDraft.value : layout);
   useHistoryKeys(creating ? editor : editingLayout ? layoutDraft : null);
@@ -291,7 +295,8 @@ function AppPages() {
       <Preview layout={previewLayout} scene={shownScene} videos={show.videos} starts={creating && !peek && mode === 'blind' ? videoStarts.starts : status.stage.starts} diagnostic={reviewing} markers={reviewing ? mapReview.markers : null} clock={show.clock} preset={preset}
         leftInset={railInset} rightInset={panelInset} topInset={topInset} bottomInset={bottomInset} house={show.house}
         selection={(selecting && !peek && !held) || picking ? selection : null} onProjector={(selecting || painting || picking) ? onProjector : undefined}
-        screenLights={screenShown ? selectedScreen : null} onCamera={screensMode ? onCamera : undefined}
+        screenLights={screenShown ? selectedScreen : null}
+        screens={screensMode ? { selected: screenShown ? selectedScreen : null, mode: gizmoMode, video: screenVideo, handles: !picking, onChange: onScreenDrag, onDone: () => layoutDraft.endGesture() } : null} onCamera={screensMode ? onCamera : undefined}
         layoutEdit={layoutMode ? {
           selected: selectedRun, drawing,
           onAddPoint: (p) => { if (selectedRun) layoutDraft.edit(appendPoint(layoutDraft.value, selectedRun, p)); },
@@ -355,7 +360,7 @@ function AppPages() {
           : setupTool === 'screens' ? (
             <ScreensPanel show={show} draft={layoutDraft} ask={dialog.ask} onHide={hidePanel} selectedScreen={selectedScreen}
               onSelectScreen={setSelectedScreen} selection={selection} picking={picking} onPickLights={setPickingLights} pickTool={lightPicker} onPickTool={setLightPicker}
-              previewVideo={screenVideo} onPreviewVideo={setScreenVideo} camera={getCamera} />
+              previewVideo={screenVideo} onPreviewVideo={setScreenVideo} camera={getCamera} gizmoMode={gizmoMode} onGizmoMode={setGizmoMode} />
           )
           : setupTool === 'backups' ? <BackupPanel show={show} onHide={hidePanel} />
           : <HomePanel show={show} onHide={hidePanel} onSchedule={() => { setControlTab('schedule'); toPage('control'); }} />
