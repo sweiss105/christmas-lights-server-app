@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
  * When each video layer's clip started (layer id → effect time), for the preview in Blind mode,
@@ -18,18 +18,24 @@ const same = (a: Record<string, number>, b: Record<string, number>) => {
 
 /** The starts for the scene being edited in Blind, and `restart` (one layer, or all) to play from the beginning again. */
 export function useVideoStarts(sceneName: string | null, layerIds: string[], now: () => number): { starts: Record<string, number>; restart(id?: string): void } {
-  const ref = useRef<{ scene: string | null; starts: Record<string, number> }>({ scene: sceneName, starts: {} });
-  const [, bump] = useState(0);
-  const reset = ref.current.scene !== sceneName;
-  const next = nextStarts(ref.current.starts, layerIds, now(), reset);
-  if (reset || !same(next, ref.current.starts)) ref.current = { scene: sceneName, starts: next };
+  const [state, setState] = useState<{ scene: string | null; starts: Record<string, number> }>({ scene: sceneName, starts: {} });
+  const key = layerIds.join('\n');
+  const nowRef = useRef(now);
+  useEffect(() => { nowRef.current = now; });
+  // Settled after the render: a new scene starts every layer, edits keep the ones playing.
+  useEffect(() => {
+    setState((cur) => {
+      const starts = nextStarts(cur.starts, key ? key.split('\n') : [], nowRef.current(), cur.scene !== sceneName);
+      return cur.scene === sceneName && same(starts, cur.starts) ? cur : { scene: sceneName, starts };
+    });
+  }, [sceneName, key]);
   const restart = useCallback((id?: string) => {
-    const t = now();
-    const cur = ref.current.starts;
-    const starts: Record<string, number> = {};
-    for (const k of Object.keys(cur)) starts[k] = id === undefined || id === k ? t : cur[k]!;
-    ref.current = { ...ref.current, starts };
-    bump((n) => n + 1);
-  }, [now]);
-  return { starts: ref.current.starts, restart };
+    setState((cur) => {
+      const t = nowRef.current();
+      const starts: Record<string, number> = {};
+      for (const k of Object.keys(cur.starts)) starts[k] = id === undefined || id === k ? t : cur.starts[k]!;
+      return { ...cur, starts };
+    });
+  }, []);
+  return { starts: state.starts, restart };
 }
