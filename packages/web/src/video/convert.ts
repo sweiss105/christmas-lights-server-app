@@ -37,15 +37,27 @@ function wait(el: HTMLVideoElement, ok: string, signal: AbortSignal, timeoutMs: 
   });
 }
 
-/** After a seek, give Safari a moment to paint the sought frame. Resolves true when a frame was presented, false when none came in time (carry on). */
-function nextFrame(el: HTMLVideoElement, signal: AbortSignal): Promise<boolean> {
+/**
+ * After a seek, give Safari a moment to paint the sought frame. Resolves true when a frame was
+ * presented, false when none came in time (carry on); rejects when any of `signals` aborts. (Not
+ * AbortSignal.any: older Safari, Firefox and Chrome don't have it.)
+ */
+function nextFrame(el: HTMLVideoElement, signals: AbortSignal[]): Promise<boolean> {
   const rvfc = (el as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
   if (!rvfc) return Promise.resolve(false);
   return new Promise<boolean>((resolve, reject) => {
-    const finish = (fn: () => void) => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); fn(); };
+    let done = false;
+    const finish = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      for (const s of signals) s.removeEventListener('abort', onAbort);
+      fn();
+    };
     const onAbort = () => finish(() => reject(aborted()));
     const timer = setTimeout(() => finish(() => resolve(false)), FRAME_WAIT_MS);
-    signal.addEventListener('abort', onAbort);
+    if (signals.some((s) => s.aborted)) { onAbort(); return; }
+    for (const s of signals) s.addEventListener('abort', onAbort);
     rvfc.call(el, () => finish(() => resolve(true)));
   });
 }
@@ -60,6 +72,7 @@ export async function convertVideo(file: File, o: { quality: 'standard' | 'high'
   document.body.appendChild(video);
   try {
     const loaded = wait(video, 'loadeddata', o.signal, LOAD_TIMEOUT_MS, FAIL_LOAD);
+    loaded.catch(() => {}); // awaited below; this only stops an unhandled rejection if setting src throws
     video.src = url;
     await loaded;
     const { videoWidth, videoHeight, duration } = video;
@@ -76,12 +89,13 @@ export async function convertVideo(file: File, o: { quality: 'standard' | 'high'
     for (let i = 0; i < times.length; i++) {
       if (o.signal.aborted) throw aborted();
       const seeked = wait(video, 'seeked', o.signal, SEEK_TIMEOUT_MS, FAIL_STALLED);
-      video.currentTime = Math.min(times[i]!, Math.max(0, duration - 0.001));
-      // Registered right after the seek starts: the frame may be presented before `seeked` is dispatched.
+      seeked.catch(() => {}); // awaited below; this only stops an unhandled rejection if anything before that throws
       const frameStop = new AbortController();
-      const frame = useFrameWait ? nextFrame(video, AbortSignal.any([o.signal, frameStop.signal])) : Promise.resolve(true);
-      frame.catch(() => {}); // if `seeked` fails first
       try {
+        video.currentTime = Math.min(times[i]!, Math.max(0, duration - 0.001));
+        // Registered right after the seek starts: the frame may be presented before `seeked` is dispatched.
+        const frame = useFrameWait ? nextFrame(video, [o.signal, frameStop.signal]) : Promise.resolve(true);
+        frame.catch(() => {}); // if `seeked` fails first
         await seeked;
         if (!(await frame)) useFrameWait = false; // never presented (hidden, background tab): stop waiting for every frame
       } finally { frameStop.abort(); }
