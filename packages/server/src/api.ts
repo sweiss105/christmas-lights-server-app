@@ -200,7 +200,7 @@ export async function createApp(opts: AppOptions): Promise<App> {
   server.get('/api/status', async () => ({
     scene: state.activeScene,
     // `preview` names the scene whose unsaved edits the porch is showing (Live editing), if any.
-    stage: { scene: state.activeScene, dirty: stageDirty(), ...(preview && { preview: preview.of }), starts: engine.layerStarts() },
+    stage: { scene: state.activeScene, dirty: stageDirty(), ...(preview && { preview: preview.of }), starts: stageStarts() },
     layoutPreview: layoutPreview !== null,
     playlist: playlistStatus(),
     schedule: scheduleStatus(),

@@ -204,6 +204,7 @@ describe('video start times', () => {
     const s = await status(app);
     expect(s.layoutPreview).toBe(true);
     expect(s.scene).toBe('G');
+    expect(s.stage.starts.l).toBe(first); // browsers keep G's clock
     expect((await app.server.inject('/api/stage')).json().layers).toEqual([]); // the porch shows dark meanwhile
     expect(await readFile(statePath, 'utf8')).toBe(savedBefore);
     // Something else saved during the preview keeps G (and its start) as what's on stage.
