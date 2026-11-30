@@ -102,3 +102,12 @@ export function screenLightColors(layout: Layout, id: string): Float32Array {
   for (const i of s.lights.remove ?? []) paint(i, 1, 0.25, 0.2);
   return out;
 }
+
+/**
+ * Whether picking lights for a screen is on: only while that screen is selected and still in the
+ * layout. Deselecting it, or Undo, Discard or Delete taking it away, can't leave the pick overlay
+ * over the 3D view with no screen to pick for.
+ */
+export function pickingScreenLights(on: boolean, layout: LayoutConfig | null, id: string | null): boolean {
+  return on && id !== null && !!layout?.screens?.[id];
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildLayout, type LayoutConfig, type SceneConfig, type Vec3 } from '@xmas/engine';
-import { addLights, addScreen, faceViewpoint, removeLights, removeScreen, scenesAfterScreenRemoved, screenLightColors, updateScreen } from '../src/screenOps.js';
+import { addLights, addScreen, faceViewpoint, pickingScreenLights, removeLights, removeScreen, scenesAfterScreenRemoved, screenLightColors, updateScreen } from '../src/screenOps.js';
 
 const layout = (): LayoutConfig => ({
   controllers: [{ id: 'porch', name: 'Porch', host: '10.0.0.5', pixelCount: 50 }],
@@ -89,5 +89,14 @@ describe('screen operations', () => {
     expect([...manual.subarray(15 * 3, 15 * 3 + 3)]).toEqual([0, 0, 0]);
     expect(manual[45 * 3 + 1]).toBeCloseTo(1);
     expect(screenLightColors(built, 'nope').every((n) => n === 0)).toBe(true);
+  });
+
+  it('picks lights only while the screen being picked for is selected and still in the layout', () => {
+    const { layout: l } = addScreen(layout(), 'S', at);
+    expect(pickingScreenLights(true, l, 'screen1')).toBe(true);
+    expect(pickingScreenLights(false, l, 'screen1')).toBe(false);
+    expect(pickingScreenLights(true, l, null)).toBe(false); // deselected
+    expect(pickingScreenLights(true, removeScreen(l, 'screen1'), 'screen1')).toBe(false); // undone, discarded or deleted
+    expect(pickingScreenLights(true, null, 'screen1')).toBe(false); // nothing loaded yet
   });
 });

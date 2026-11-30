@@ -19,6 +19,7 @@ import { BackupPanel } from './BackupPanel';
 import { HousePanel } from './HousePanel';
 import { VideosPanel } from './VideosPanel';
 import { ScreensPanel, type PickTool } from './ScreensPanel';
+import { pickingScreenLights } from './screenOps';
 import { latestWins } from './latest';
 import { ControlPanel, type ControlTab } from './ControlPanel';
 import { HomePanel, WledPanel } from './SetupPanels';
@@ -117,7 +118,6 @@ function AppPages() {
   const selecting = creating && tool === 'select';
   const layoutMode = page === 'setup' && setupTool === 'strings' && !route.capture;
   const screensMode = page === 'setup' && setupTool === 'screens' && !route.capture;
-  const picking = screensMode && pickingLights;
   const reviewing = page === 'setup' && setupTool === 'map' && !route.capture;
   /** The rail shows Brush or Eraser lit, following the paint tool (Option/Alt-free: the tool picked). */
   const railTool: CreateTool = painting ? (paint.tool === 'erase' ? 'erase' : 'brush') : tool;
@@ -194,13 +194,6 @@ function AppPages() {
   }, [creating, tool, mode]);
   useEffect(() => { if (!creating || mode === 'live') setPeek(false); }, [creating, mode]);
   useEffect(() => { if (!creating || tool === 'move') setHoldMove(false); }, [creating, tool]);
-  // Esc stops drawing points in Strings, and picking lights in Video screens.
-  useEffect(() => {
-    if (!(layoutMode && drawing) && !picking) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !typingTarget(e.target as HTMLElement)) { setDrawing(false); setPickingLights(false); } };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [layoutMode, drawing, picking]);
   // [ and ] make the brush smaller and bigger while painting.
   const { brush: paintBrush, setBrush: setPaintBrush } = paint;
   useEffect(() => {
@@ -219,6 +212,18 @@ function AppPages() {
   const shownLayout = useLastValidLayout(editingLayout ? layoutDraft.value : layout);
   useHistoryKeys(creating ? editor : editingLayout ? layoutDraft : null);
   useLayoutLive(show, layoutDraft, screensMode && mode === 'live');
+  /** The selected screen is in the layout shown (it may have gone: Undo, Discard, Delete). */
+  const screenShown = screensMode && selectedScreen !== null && !!shownLayout?.screens?.[selectedScreen];
+  // Picking lights is for the selected screen: it never outlives it, and stops when another is chosen.
+  const picking = screensMode && pickingScreenLights(pickingLights, shownLayout, selectedScreen);
+  useEffect(() => { setPickingLights(false); }, [selectedScreen, screenShown]);
+  // Esc stops drawing points in Strings, and picking lights in Video screens.
+  useEffect(() => {
+    if (!(layoutMode && drawing) && !picking) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !typingTarget(e.target as HTMLElement)) { setDrawing(false); setPickingLights(false); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [layoutMode, drawing, picking]);
 
   // Space the panels and bars take from the 3D view, so it centres in what's left.
   const ready = !!layout && !!status && !route.capture;
@@ -279,7 +284,7 @@ function AppPages() {
       <Preview layout={previewLayout} scene={shownScene} diagnostic={reviewing} markers={reviewing ? mapReview.markers : null} clock={show.clock} preset={preset}
         leftInset={railInset} rightInset={panelInset} topInset={topInset} bottomInset={bottomInset} house={show.house}
         selection={(selecting && !peek && !held) || picking ? selection : null} onProjector={(selecting || painting || picking) ? onProjector : undefined}
-        screenLights={screensMode && selectedScreen && shownLayout.screens?.[selectedScreen] ? selectedScreen : null} onCamera={screensMode ? onCamera : undefined}
+        screenLights={screenShown ? selectedScreen : null} onCamera={screensMode ? onCamera : undefined}
         layoutEdit={layoutMode ? {
           selected: selectedRun, drawing,
           onAddPoint: (p) => { if (selectedRun) layoutDraft.edit(appendPoint(layoutDraft.value, selectedRun, p)); },
@@ -367,7 +372,7 @@ function AppPages() {
         : held ? <div className="caption peek-label move-label" role="status">Moving the view · let go for the {TOOL_NAMES[railTool]}</div>
         : <Caption page={page} show={show} selected={selected} editor={editor} mode={mode} tool={tool} paintTool={paint.tool} hasLook={!!paint.look}
             selectTool={selectTool} selectionSize={selection.size} setupTool={setupTool} drawing={drawing} showMapped={mapReview.showMapped}
-            picking={picking ? lightPicker : null} screenShown={!!(selectedScreen && shownLayout.screens?.[selectedScreen])} />}
+            picking={picking ? lightPicker : null} screenShown={screenShown} />}
       {!phone && <Health show={show} />}
       {!show.connected && <div className="banner warn" role="status">Lost connection to the lights server. Retrying…</div>}
       {show.error && (
