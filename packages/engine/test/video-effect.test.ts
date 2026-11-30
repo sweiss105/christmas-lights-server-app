@@ -58,6 +58,16 @@ describe('video effect', () => {
     expect(g[5]).toBeCloseTo(0.0722, 1);
   });
 
+  it('hue shift turns the colours round the colour wheel, leaving greys alone', () => {
+    // clip frame 0: left light red, right light blue
+    near(render({ hue: 0 }, two(), clip(), 0), [1, 0, 0, 0, 0, 1]);
+    near(render({ hue: 120 }, two(), clip(), 0), [0, 1, 0, 1, 0, 0]); // red → green, blue → red
+    near(render({ hue: -120 }, two(), clip(), 0), [0, 0, 1, 0, 1, 0]); // red → blue, blue → green
+    near(render({ hue: 180 }, two(), clip(), 0), render({ hue: -180 }, two(), clip(), 0));
+    const grey = packed(1, 1, 1, [image(1, 1, () => [128, 128, 128])]);
+    near(render({ hue: 90 }, layoutFor([[0, 1, 0]]), grey, 0), [128 / 255, 128 / 255, 128 / 255]);
+  });
+
   it('lights a byte as byte/255, like a Solid colour', () => {
     const v = packed(1, 1, 1, [image(1, 1, () => [128, 128, 128])]);
     const l = buildLayout({

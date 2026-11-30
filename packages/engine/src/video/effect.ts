@@ -1,4 +1,4 @@
-import { clamp01 } from '../color.js';
+import { clamp01, hsv } from '../color.js';
 import type { EffectDef, Params, RenderFn } from '../effects.js';
 import type { Layout } from '../layout.js';
 import type { VideoFrames } from './media.js';
@@ -26,6 +26,14 @@ function samplePositions(layout: Layout, screenId: string, fit: string, videoAsp
   return { u, v };
 }
 
+/** Turn a colour (0..1) round the colour wheel by `turn` (1 = all the way round), keeping its saturation and brightness. */
+function shiftHue(r: number, g: number, b: number, turn: number): [number, number, number] {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (d === 0) return [r, g, b]; // grey: no hue to turn
+  const h = max === r ? ((g - b) / d) / 6 : max === g ? ((b - r) / d + 2) / 6 : ((r - g) / d + 4) / 6;
+  return hsv(h + turn, d / max, max);
+}
+
 export const videoEffect: EffectDef = {
   id: 'video', category: 'Video', name: 'Video', description: 'Plays a video on a screen: each light shows the part of the picture it sits in front of.',
   params: [
@@ -40,10 +48,12 @@ export const videoEffect: EffectDef = {
     { key: 'offset', label: 'Start offset (s)', type: 'number', min: 0, max: 600, step: 0.1, default: 0 },
     { key: 'brightness', label: 'Brightness', type: 'number', min: 0, max: 2, step: 0.05, default: 1 },
     { key: 'saturation', label: 'Saturation', type: 'number', min: 0, max: 2, step: 0.05, default: 1 },
+    /** Turns every colour round the colour wheel (red → green at +120°); greys, white and black stay as they are. */
+    { key: 'hue', label: 'Hue shift (°)', type: 'number', min: -180, max: 180, step: 1, default: 0 },
   ],
   create(p, layout, ctx): RenderFn {
     const screenId = str(p, 'screen'), videoId = str(p, 'video'), fit = str(p, 'fit') || 'fill', playback = str(p, 'playback') || 'loop';
-    const speed = num(p, 'speed'), offset = num(p, 'offset'), bright = num(p, 'brightness'), sat = num(p, 'saturation');
+    const speed = num(p, 'speed'), offset = num(p, 'offset'), bright = num(p, 'brightness'), sat = num(p, 'saturation'), hueTurn = num(p, 'hue') / 360;
     const n = layout.count;
 
     // Found on first use (the video may not be there at create time); per-light sample coordinates are then fixed.
@@ -93,9 +103,9 @@ export const videoEffect: EffectDef = {
         }
         r *= bright; g *= bright; bl *= bright;
         const luma = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
-        out[i * 3] = clamp01(luma + (r - luma) * sat);
-        out[i * 3 + 1] = clamp01(luma + (g - luma) * sat);
-        out[i * 3 + 2] = clamp01(luma + (bl - luma) * sat);
+        r = clamp01(luma + (r - luma) * sat); g = clamp01(luma + (g - luma) * sat); bl = clamp01(luma + (bl - luma) * sat);
+        if (hueTurn !== 0) [r, g, bl] = shiftHue(r, g, bl, hueTurn);
+        out[i * 3] = r; out[i * 3 + 1] = g; out[i * 3 + 2] = bl;
       }
     };
   },
