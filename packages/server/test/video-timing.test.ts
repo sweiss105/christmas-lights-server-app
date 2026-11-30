@@ -194,13 +194,30 @@ describe('video start times', () => {
     expect(state.layout).toEqual(layout());
   });
 
-  it('POST /api/layout/preview falls back to a dark stage when the scene does not fit', async () => {
-    const { app } = await makeApp({ layout: { ...layout(), groups: { Only: { runs: ['r'] } } }, scenes: { G: { name: 'G', layers: [{ id: 'l', effect: 'solid', group: 'Only' }] } }, activeScene: 'G' });
+  it('a layout preview the stage scene does not fit shows dark but keeps the stage; DELETE brings the scene back', async () => {
+    const { app, state, statePath } = await makeApp({ layout: { ...layout(), groups: { Only: { runs: ['r'] } } }, scenes: { G: { name: 'G', layers: [{ id: 'l', effect: 'solid', group: 'Only' }] } }, activeScene: 'G' });
+    await post(app, '/api/scenes/G/activate');
+    const first = await startL(app);
+    const savedBefore = await readFile(statePath, 'utf8');
     const res = await app.server.inject({ method: 'POST', url: '/api/layout/preview', payload: layout() });
     expect(res.statusCode).toBe(200);
     const s = await status(app);
     expect(s.layoutPreview).toBe(true);
-    expect(s.scene).toBeNull();
+    expect(s.scene).toBe('G');
+    expect((await app.server.inject('/api/stage')).json().layers).toEqual([]); // the porch shows dark meanwhile
+    expect(await readFile(statePath, 'utf8')).toBe(savedBefore);
+    // Something else saved during the preview keeps G (and its start) as what's on stage.
+    expect((await app.server.inject({ method: 'PUT', url: '/api/scenes/Other', payload: solid('Other', '#00ff00') })).statusCode).toBe(200);
+    const saved = JSON.parse(await readFile(statePath, 'utf8')) as ShowState;
+    expect(saved.activeScene).toBe('G');
+    expect(saved.stage?.name).toBe('G');
+    expect(saved.stageStarts?.l).toBe(state.stageStarts?.l);
+    expect(Number.isFinite(saved.stageStarts?.l)).toBe(true);
+    expect((await app.server.inject({ method: 'DELETE', url: '/api/layout/preview' })).statusCode).toBe(200);
+    const back = (await app.server.inject('/api/stage')).json();
+    expect(back.name).toBe('G');
+    expect(back.layers.map((l: { id: string }) => l.id)).toEqual(['l']);
+    expect(await startL(app)).toBe(first);
   });
 
   it('saves the start as epoch ms', async () => {
