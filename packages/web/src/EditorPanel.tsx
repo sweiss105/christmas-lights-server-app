@@ -13,6 +13,9 @@ import { PaletteControl, type PalettePatch } from './PalettePicker';
 import type { EditMode } from './useSceneEditor';
 import type { Show } from './useShow';
 
+/** Every effect, A–Z by name, for the Effect dropdown. */
+const EFFECTS_BY_NAME = Object.values(EFFECTS).sort((a, b) => a.name.localeCompare(b.name));
+
 interface Props {
   show: Show;
   editor: WorkingCopy;
@@ -124,7 +127,7 @@ function LayerInspector({ show, editor, layer, groups }: { show: Show; editor: S
       <PresetBar show={show} onApply={(p) => editor.edit(applyLook(scene(), id, p))} />
       <Field label="Effect">
         <select value={layer.effect} onChange={(e) => editor.edit(updateLayer(scene(), id, { effect: e.target.value }))}>
-          {Object.values(EFFECTS).map((fx) => <option key={fx.id} value={fx.id}>{fx.name}</option>)}
+          {EFFECTS_BY_NAME.map((fx) => <option key={fx.id} value={fx.id}>{fx.name}</option>)}
         </select>
       </Field>
       {def && <p className="effect-desc inline">{def.description}</p>}
