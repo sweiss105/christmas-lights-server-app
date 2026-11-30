@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { frameTimes, packSize } from '../src/video/convert.js';
+import { ApiError } from '../src/api.js';
 import { UploadQueue, type UploadStage } from '../src/video/uploads.js';
 
 const MiB = 1024 * 1024;
@@ -73,15 +74,72 @@ describe('UploadQueue', () => {
     expect(q.items[0]).toMatchObject({ stage: 'failed', error: 'Videos can be up to 10 minutes long.' });
   });
 
-  it('retries a chunk twice, then fails and cancels the upload', async () => {
-    const put = vi.fn(async () => { throw new Error('network'); });
+  it('retries a chunk after a network error, waiting 1 s, 3 s and 10 s, then fails and cancels the upload', async () => {
+    const put = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
     const api = fakeApi({ putVideoChunk: put });
-    const q = new UploadQueue({ convert: packOf(100), api });
+    const waits: number[] = [];
+    const q = new UploadQueue({ convert: packOf(100), api, sleep: async (ms) => { waits.push(ms); } });
+    const key = q.add(file(), 'standard');
+    await settle(q, key);
+    expect(put).toHaveBeenCalledTimes(4);
+    expect(waits).toEqual([1000, 3000, 10000]);
+    expect(q.items[0]).toMatchObject({ stage: 'failed', error: 'Failed to fetch' });
+    expect(api.cancelVideo).toHaveBeenCalledWith('v1');
+  });
+
+  it('a chunk that fails with a server error (5xx) goes through on a later try', async () => {
+    let n = 0;
+    const put = vi.fn(async () => { if (++n < 3) throw new ApiError(502, 'Bad gateway'); return { received: 1 }; });
+    const api = fakeApi({ putVideoChunk: put });
+    const waits: number[] = [];
+    const q = new UploadQueue({ convert: packOf(100), api, sleep: async (ms) => { waits.push(ms); } });
     const key = q.add(file(), 'standard');
     await settle(q, key);
     expect(put).toHaveBeenCalledTimes(3);
-    expect(q.items[0]).toMatchObject({ stage: 'failed', error: 'network' });
-    expect(api.cancelVideo).toHaveBeenCalledWith('v1');
+    expect(waits).toEqual([1000, 3000]);
+    expect(q.items[0]!.stage).toBe('done');
+  });
+
+  it('a 4xx is not retried: it fails at once with the server’s message', async () => {
+    const put = vi.fn(async () => { throw new ApiError(400, 'no such chunk'); });
+    const api = fakeApi({ putVideoChunk: put });
+    const sleep = vi.fn(async () => {});
+    const q = new UploadQueue({ convert: packOf(100), api, sleep });
+    const key = q.add(file(), 'standard');
+    await settle(q, key);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(q.items[0]).toMatchObject({ stage: 'failed', error: 'no such chunk' });
+  });
+
+  it('finish is retried after a network error too, but not after a 4xx', async () => {
+    let n = 0;
+    const finishVideo = vi.fn(async () => { if (++n === 1) throw new TypeError('network'); return {} as never; });
+    const q = new UploadQueue({ convert: packOf(100), api: fakeApi({ finishVideo }), sleep: async () => {} });
+    const key = q.add(file(), 'standard');
+    await settle(q, key);
+    expect(finishVideo).toHaveBeenCalledTimes(2);
+    expect(q.items[0]!.stage).toBe('done');
+    const bad = vi.fn(async () => { throw new ApiError(400, 'that is not a usable video'); });
+    const q2 = new UploadQueue({ convert: packOf(100), api: fakeApi({ finishVideo: bad }), sleep: async () => {} });
+    const key2 = q2.add(file(), 'standard');
+    await settle(q2, key2);
+    expect(bad).toHaveBeenCalledTimes(1);
+    expect(q2.items[0]).toMatchObject({ stage: 'failed', error: 'that is not a usable video' });
+  });
+
+  it('cancel during a wait between tries stops at once', async () => {
+    let q!: UploadQueue; let key = '';
+    const put = vi.fn(async () => { throw new TypeError('network'); });
+    const api = fakeApi({ putVideoChunk: put });
+    q = new UploadQueue({ convert: packOf(100), api, sleep: (_ms, signal) => new Promise((_, rej) => {
+      signal.addEventListener('abort', () => rej(new DOMException('Cancelled', 'AbortError')));
+      q.cancel(key);
+    }) });
+    key = q.add(file(), 'standard');
+    await settle(q, key);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(q.items[0]!.stage).toBe('cancelled');
   });
 
   it('cancel during conversion aborts the signal', async () => {
