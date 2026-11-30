@@ -260,13 +260,11 @@ export async function createApp(opts: AppOptions): Promise<App> {
     const shown = tries.find((sc) => { try { stage(sc, { starts }, next); return true; } catch { return false; } });
     if (shown !== engine.scene) preview = null; // an unsaved Live preview that no longer fits is dropped
     const kept = shown === stored || shown === engine.scene;
-    let dropped = false;
-    if (kept || kind === 'saved') held = null;
-    else held = { scene: stored, starts };
-    if (!shown && kind === 'saved') { dropped = state.activeScene !== null; state.activeScene = null; }
+    held = kept || kind === 'saved' ? null : { scene: stored, starts };
+    if (!shown && kind === 'saved') state.activeScene = null;
     engine = next;
     mapping.stop(); // pixel codes follow the layout, so a running sequence would no longer match it
-    if (dropped || (kind === 'saved' && !kept)) await persist();
+    if (kind === 'saved' && !kept) await persist(); // the stored stage didn't fit the saved layout: record what's on now
   };
 
   /** Try an unsaved layout on the porch (Setup's live preview). Nothing is saved; videos keep playing. */
