@@ -57,7 +57,7 @@ export function ScreenGizmo({ screen, frame, t, handles, mode, onChange, onDone 
         <group scale={[w, h, 1]}>
           <mesh>
             <planeGeometry args={[1, 1]} />
-            <meshBasicMaterial map={tex ?? null} color={tex ? '#ffffff' : '#7fb2ff'} transparent opacity={tex ? 0.45 : 0.12} side={THREE.DoubleSide} depthWrite={false} />
+            <meshBasicMaterial key={tex ? 'video' : 'plain'} map={tex ?? null} color={tex ? '#ffffff' : '#7fb2ff'} transparent opacity={tex ? 0.45 : 0.12} side={THREE.DoubleSide} depthWrite={false} />
           </mesh>
           <Line points={OUTLINE} color="#9cc4ff" lineWidth={1.5} />
           {!tex && GRID.map((seg, i) => <Line key={i} points={seg} color="#9cc4ff" lineWidth={1} transparent opacity={0.35} />)}
