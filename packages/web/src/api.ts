@@ -111,6 +111,8 @@ export interface VideoInfo {
   id: string; name: string; file: string; bytes: number;
   width: number; height: number; fps: number; frames: number;
   quality: 'standard' | 'high'; uploadedAt: string;
+  /** In the list but its file isn't on the server (e.g. a backup restored on a new server). */
+  missing?: boolean;
 }
 
 /** This tab's id, sent with every request so the server can say who made the latest change. */

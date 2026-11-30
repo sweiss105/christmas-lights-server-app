@@ -73,7 +73,9 @@ export function VideosPanel({ show, ask, onHide }: { show: Show; ask: Ask; onHid
               <li key={v.id} className="part-item">
                 <button className="part-row" title="Rename" aria-label={`Rename ${v.name}`} disabled={busyId === v.id} onClick={() => void rename(v)}>
                   <span className="part-name">{v.name}</span>
-                  <span className="muted">{mmss(v.frames, v.fps)} · {mb(v.bytes)} · {v.quality === 'high' ? 'High' : 'Standard'}</span>
+                  {v.missing
+                    ? <span className="muted missing-file">File missing — upload it again</span>
+                    : <span className="muted">{mmss(v.frames, v.fps)} · {mb(v.bytes)} · {v.quality === 'high' ? 'High' : 'Standard'}</span>}
                 </button>
                 <button className="btn small ghost danger-quiet" aria-label={`Delete ${v.name}`} disabled={busyId === v.id} onClick={() => void remove(v)}>Delete</button>
               </li>

@@ -188,6 +188,17 @@ describe('video storage and upload', () => {
     expect((await app.server.inject('/api/frame')).statusCode).toBe(200);
   });
 
+  it('the list says which videos have no file (e.g. after restoring a backup on a new server)', async () => {
+    const { app, state } = await makeApp();
+    const id = await upload(app, pack());
+    expect((await finish(app, id)).statusCode).toBe(200);
+    const ghost = '11111111-2222-4333-8444-555555555555';
+    state.videos = { ...state.videos, [ghost]: { id: ghost, name: 'Gone', file: `video-${ghost}.xvf`, bytes: 1, width: 4, height: 2, fps: 30, frames: 2, quality: 'standard', uploadedAt: '' } };
+    const listed = (await app.server.inject('/api/videos')).json() as (VideoInfo & { missing: boolean })[];
+    expect(listed.map((v) => [v.name, v.missing])).toEqual([['Clip', false], ['Gone', true]]);
+    expect(state.videos[ghost]).not.toHaveProperty('missing'); // not stored
+  });
+
   it('finding a video: a miss is remembered until the entry changes', async () => {
     const { app, state, videos } = await makeApp();
     const p = pack();

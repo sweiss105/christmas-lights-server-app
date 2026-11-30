@@ -105,7 +105,12 @@ export function registerVideos(
   };
 
   // ---- routes -------------------------------------------------------------------
-  server.get('/api/videos', async () => Object.values(list()).sort((a, b) => a.name.localeCompare(b.name)));
+  /** The videos, each with `missing` when its file isn't there (a backup restored on a new server has none). */
+  server.get('/api/videos', async () => {
+    const has = async (id: string) => { try { return (await stat(join(dir, packFile(id)))).isFile(); } catch { return false; } };
+    const sorted = Object.values(list()).sort((a, b) => a.name.localeCompare(b.name));
+    return Promise.all(sorted.map(async (v) => ({ ...v, missing: !(await has(v.id)) })));
+  });
 
   server.post<{ Body: { name?: unknown; quality?: unknown; bytes?: unknown } }>('/api/videos', async (req) => {
     const b = req.body ?? {};

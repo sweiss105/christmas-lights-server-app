@@ -11,6 +11,7 @@ export const browserMedia: MediaLibrary & { load(info: VideoInfo): void; loaded(
   video: (id) => ready.get(id),
   loaded: (id) => ready.has(id),
   load(info) {
+    if (info.missing) return; // no file on the server to fetch
     if (tried.get(info.id) === info.uploadedAt) return; // loading, loaded, or failed already
     tried.set(info.id, info.uploadedAt);
     const url = `/api/videos/${encodeURIComponent(info.id)}/pack?v=${encodeURIComponent(info.uploadedAt)}`;

@@ -232,14 +232,15 @@ export function ParamControl({ spec, value, params, onChange, onEnd, show, onPat
     }
     case 'video': {
       const videos = show?.videos ?? [];
-      const missing = value !== '' && !videos.some((v) => v.id === value);
+      const listed = videos.find((v) => v.id === value);
+      const missing = value !== '' && (!listed || listed.missing === true);
       return (
         <>
           <Field label={spec.label}>
             <select value={value as string} onChange={(e) => onChange(e.target.value, false)}>
               <option value="" disabled>Choose a video…</option>
               {videos.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-              {missing && <option value={value as string}>{value as string}</option>}
+              {value !== '' && !listed && <option value={value as string}>{value as string}</option>}
             </select>
           </Field>
           {missing && <p className="layout-error" role="alert">Video missing</p>}
