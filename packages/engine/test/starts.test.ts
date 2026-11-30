@@ -125,4 +125,18 @@ describe('layer start times', () => {
     e.render(7);
     expect(seen['a']).toBe(1);
   });
+
+  it('with `now`, layers without a wanted start begin at `now` at once', () => {
+    const e = engine();
+    e.setScene(scene(layer('a')), { now: 4 });
+    expect(e.layerStarts()).toEqual({ a: 4 });
+    e.render(6);
+    expect(seen['a']).toBe(2);
+    e.setScene(scene(layer('a'), layer('b')), { starts: 'keep', now: 9 });
+    expect(e.layerStarts()).toEqual({ a: 4, b: 9 });
+    e.setScene(scene(layer('a'), layer('b')), { starts: { a: 1 }, now: 12 });
+    expect(e.layerStarts()).toEqual({ a: 1, b: 12 });
+    e.setScene(scene(layer('a')), { now: 20 });
+    expect(e.layerStarts()).toEqual({ a: 20 });
+  });
 });

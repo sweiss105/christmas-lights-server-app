@@ -73,10 +73,11 @@ export async function createApp(opts: AppOptions): Promise<App> {
   /**
    * Put a scene on stage (on `on`, the live engine unless a new one is being built). `starts` says
    * what happens to the layers' clocks (videos): 'fresh' starts them over, 'keep' leaves each
-   * layer's clock alone, or pass the start times to carry over.
+   * layer's clock alone, or pass the start times to carry over. A layer left without a start starts
+   * now, so the starts can be saved (and shown to browsers) before the first frame is rendered.
    */
   const stage = (scene: SceneConfig, o: { fade?: number; starts: 'fresh' | 'keep' | Record<string, number> }, on: Engine = engine) =>
-    on.setScene(scene, o.fade === undefined ? { starts: o.starts } : { fade: o.fade, starts: o.starts });
+    on.setScene(scene, { ...(o.fade !== undefined && { fade: o.fade }), starts: o.starts, now: output.now() });
   const output = new OutputLoop(() => engine, state.output.fps);
   output.onWarn = (m) => server.log.warn(m);
   /** Layer start times are engine time (seconds since this server started); saved as epoch ms so they survive a restart. */

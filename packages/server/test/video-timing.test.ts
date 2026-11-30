@@ -22,10 +22,10 @@ const baseState = (over: Partial<ShowState> = {}): ShowState => ({
   ...over,
 });
 
-async function makeApp(over: Partial<ShowState> = {}, wall = Date.parse('2026-12-21T20:00:00Z'), statePath?: string) {
+async function makeApp(over: Partial<ShowState> = {}, wall: number | (() => number) = Date.parse('2026-12-21T20:00:00Z'), statePath?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'xmas-timing-'));
   const state = baseState(over);
-  const app: App = await createApp({ state, statePath: statePath ?? join(dir, 'state.json'), now: () => wall });
+  const app: App = await createApp({ state, statePath: statePath ?? join(dir, 'state.json'), now: typeof wall === 'number' ? () => wall : wall });
   cleanups.push(() => app.server.close());
   return { app, state, statePath: join(dir, 'state.json') };
 }
@@ -122,19 +122,59 @@ describe('video start times', () => {
     expect((await post(app, '/api/stage/restart', { layer: 'zzz' })).statusCode).toBe(404);
   });
 
-  it('after a restart the clip carries on from where it was', async () => {
-    const wall = Date.parse('2026-12-21T20:00:00Z');
-    const first = await makeApp({ activeScene: null }, wall);
-    await post(first.app, '/api/scenes/Red/activate');
-    await frame(first.app); // the layer starts now, and Go saved the state
-    await post(first.app, '/api/stage/restart', {}); // saves the start
-    const saved = JSON.parse(await readFile(first.statePath, 'utf8')) as ShowState;
-    expect(Math.abs(saved.stageStarts!.l! - wall)).toBeLessThan(300);
-    // 3 s later: the saved start is 3 s older than the second server's clock.
-    const later = await makeApp(saved, wall + 3000);
-    await frame(later.app);
+  /** The saved file has the clip starting at `at` (epoch ms); a new server 3 s later carries on from there. */
+  const resumes = async (statePath: string, at: number) => {
+    const saved = JSON.parse(await readFile(statePath, 'utf8')) as ShowState;
+    expect(Math.abs(saved.stageStarts!.l! - at)).toBeLessThan(300);
+    const later = await makeApp(saved, at + 3000);
     const s = await status(later.app);
     expect(Math.abs(s.stage.starts.l - ((await clock(later.app)) - 3))).toBeLessThan(0.3);
+  };
+
+  it('Go saves the start straight away (no frame rendered), so a restarted server carries on', async () => {
+    const wall = Date.parse('2026-12-21T20:00:00Z');
+    const { app, statePath } = await makeApp({ activeScene: null }, wall);
+    await post(app, '/api/scenes/Red/activate');
+    // Streaming is off, so nothing has rendered: browsers still get the start.
+    expect(Math.abs((await startL(app)) - (await clock(app)))).toBeLessThan(0.2);
+    await resumes(statePath, wall);
+  });
+
+  it('a playlist step saves its start, so a restarted server carries on', async () => {
+    let wall = Date.parse('2026-12-21T20:00:00Z');
+    const playlists = { Evening: { name: 'Evening', entries: [{ scene: 'Blue', seconds: 60 }, { scene: 'Red', seconds: 60 }], loop: true } };
+    const { app, statePath } = await makeApp({ activeScene: null, playlists }, () => wall);
+    await post(app, '/api/playlists/Evening/play');
+    wall += 61_000;
+    await app.tick(); // on to Red
+    expect((await status(app)).scene).toBe('Red');
+    await resumes(statePath, wall);
+  });
+
+  it('the schedule switching on saves its start, so a restarted server carries on', async () => {
+    let wall = Date.parse('2026-12-21T20:59:00Z');
+    const { app, statePath } = await makeApp({ activeScene: null }, () => wall);
+    const nightly = { enabled: true, timezone: 'UTC', on: { kind: 'time', time: '21:00' }, off: { kind: 'time', time: '23:00' }, run: { kind: 'scene', name: 'Red' } };
+    expect((await app.server.inject({ method: 'PUT', url: '/api/schedule', payload: nightly })).statusCode).toBe(200);
+    wall += 2 * 60_000;
+    await app.tick(); // 21:01: on
+    await app.output.stopStreaming(false);
+    expect((await status(app)).scene).toBe('Red');
+    await resumes(statePath, wall);
+  });
+
+  it('Blackout then Go starts the clip over, and saves the new start', async () => {
+    let wall = Date.parse('2026-12-21T20:00:00Z');
+    const { app, state, statePath } = await makeApp({ activeScene: null }, () => wall);
+    await post(app, '/api/scenes/Red/activate');
+    const first = await startL(app);
+    await post(app, '/api/blackout');
+    expect(state.stageStarts).toBeUndefined();
+    await sleep(60);
+    wall += 60_000;
+    await post(app, '/api/scenes/Red/activate');
+    expect(await startL(app)).toBeGreaterThan(first);
+    await resumes(statePath, wall);
   });
 
   it('a layout preview whose scene no longer fits falls back instead of failing; DELETE always gets out', async () => {

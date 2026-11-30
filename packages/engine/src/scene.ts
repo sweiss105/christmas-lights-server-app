@@ -52,7 +52,7 @@ interface Instance { key: string; render: RenderFn; startRef: { t: number | null
 interface CompiledLayer {
   id: string;
   render: RenderFn;
-  /** Engine time the layer first rendered; null until then. */
+  /** Engine time the layer started; null until its first render when no start was given. */
   startRef: { t: number | null };
   mask: Uint8Array;
   /** Per-pixel weights for a feathered group, else null. */
@@ -126,8 +126,11 @@ export class Engine {
     this.setOutput({});
   }
 
-  /** Switch scene. With `fade` (seconds) the old scene crossfades into the new one. */
-  setScene(scene: SceneConfig, opts: { fade?: number; starts?: 'fresh' | 'keep' | Record<string, number> } = {}): SceneConfig {
+  /**
+   * Switch scene. With `fade` (seconds) the old scene crossfades into the new one. A layer with no
+   * start from `starts` begins at `now` (engine time) when given, else at its first render.
+   */
+  setScene(scene: SceneConfig, opts: { fade?: number; starts?: 'fresh' | 'keep' | Record<string, number>; now?: number } = {}): SceneConfig {
     const starts = opts.starts ?? 'fresh';
     const oldStarts = new Map(this.layers.map((l) => [l.id, l.startRef.t] as const));
     const valid = validateScene(scene, this.layout);
@@ -142,7 +145,7 @@ export class Engine {
     this.layers = valid.layers.filter((l) => l.enabled).map((l) => {
       const key = `${l.effect}\n${JSON.stringify(l.params)}`;
       const prev = kept.get(l.id);
-      const wanted = starts === 'fresh' ? null : starts === 'keep' ? oldStarts.get(l.id) ?? null : starts[l.id] ?? null;
+      const wanted = (starts === 'fresh' ? null : starts === 'keep' ? oldStarts.get(l.id) ?? null : starts[l.id] ?? null) ?? opts.now ?? null;
       let inst: Instance;
       if (prev?.key === key) {
         inst = prev;
