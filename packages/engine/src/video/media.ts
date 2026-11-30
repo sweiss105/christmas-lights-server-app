@@ -63,7 +63,7 @@ export class PackedVideo implements VideoFrames {
     try {
       const start = this.offsets[index] ?? 0;
       const end = this.offsets[index + 1] ?? start;
-      const img = jpeg.decode(this.src.read(this.dataStart + start, end - start), { useTArray: true, formatAsRGBA: false });
+      const img = jpeg.decode(this.src.read(this.dataStart + start, end - start), { useTArray: true, formatAsRGBA: false, maxResolutionInMP: 0.1, maxMemoryUsageInMB: 16 });
       if (img.width !== this.header.width || img.height !== this.header.height) throw new Error('size mismatch');
       rgb = img.data as Uint8Array;
     } catch {
