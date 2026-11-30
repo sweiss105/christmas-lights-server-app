@@ -37,6 +37,7 @@ export function UploadTray() {
                 : <button className="btn ghost small" aria-label={`Close ${i.name}`} onClick={() => uploads.dismiss(i.key)}>×</button>}
             </div>
             <div className="upload-text">{stageText(i)}</div>
+            {(i.stage === 'reading' || i.stage === 'converting') && <div className="upload-text muted">Keep this tab open until it's done.</div>}
             <div className="upload-bar"><div style={{ width: `${(i.stage === 'done' ? 1 : i.progress) * 100}%` }} /></div>
           </div>
         );

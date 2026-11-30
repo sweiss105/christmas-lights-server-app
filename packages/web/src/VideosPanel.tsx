@@ -64,8 +64,9 @@ export function VideosPanel({ show, ask, onHide }: { show: Show; ask: Ask; onHid
           <label style={{ display: 'block' }}><input type="radio" name="video-quality" checked={quality === 'standard'} onChange={() => setQuality('standard')} /> Standard — smaller file, plenty for the lights</label>
           <label style={{ display: 'block' }}><input type="radio" name="video-quality" checked={quality === 'high'} onChange={() => setQuality('high')} /> High — more detail when you zoom in</label>
         </fieldset>
-        <div className="row">
+        <div className="row wrap">
           <button className="btn small" onClick={() => file.current?.click()}>Upload video…</button>
+          <span className="muted" style={{ alignSelf: 'center' }}>Videos can be up to 10 minutes long.</span>
         </div>
         {show.videos.length > 0 && (
           <ul className="part-list" aria-label="Videos">
