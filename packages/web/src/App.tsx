@@ -3,6 +3,8 @@ import { buildLayout, type LayoutConfig } from '@xmas/engine';
 import { api } from './api';
 import { History, type SceneEditor } from './editor';
 import { UploadTray } from './UploadTray';
+import { useVideoStarts } from './videoStarts';
+import { browserMedia } from './video/browserMedia';
 import { useDialog } from './Dialog';
 import { useSceneFlow } from './sceneFlow';
 import { appendPoint, setPoint } from './layoutOps';
@@ -113,6 +115,11 @@ function AppPages() {
   const flow = useSceneFlow(show, work, dialog.ask, setSelected);
 
   const creating = page === 'create';
+  // Where each video layer's clip is up to. Blind plays the scene here; Live, and the stage, follow the porch.
+  const clockNow = useCallback(() => show.clock.now(), [show.clock]);
+  // The video picked in a screen's "Preview with" is fetched too, ready for showing it.
+  useEffect(() => { const v = show.videos.find((x) => x.id === screenVideo); if (v) browserMedia.load(v); }, [show.videos, screenVideo]);
+  const videoStarts = useVideoStarts(selected, useMemo(() => editor.scene.layers.map((l) => l.id), [editor.scene.layers]), clockNow);
   const setupTool = route.setupTool;
   const painting = creating && (tool === 'brush' || tool === 'erase');
   const selecting = creating && tool === 'select';
@@ -281,7 +288,7 @@ function AppPages() {
 
   return (
     <div className={appClass} style={{ ['--inset-l' as string]: `${railInset}px`, ['--inset-r' as string]: `${panelInset}px`, ['--hold-b' as string]: `${holdInset}px` }}>
-      <Preview layout={previewLayout} scene={shownScene} diagnostic={reviewing} markers={reviewing ? mapReview.markers : null} clock={show.clock} preset={preset}
+      <Preview layout={previewLayout} scene={shownScene} videos={show.videos} starts={creating && !peek && mode === 'blind' ? videoStarts.starts : status.stage.starts} diagnostic={reviewing} markers={reviewing ? mapReview.markers : null} clock={show.clock} preset={preset}
         leftInset={railInset} rightInset={panelInset} topInset={topInset} bottomInset={bottomInset} house={show.house}
         selection={(selecting && !peek && !held) || picking ? selection : null} onProjector={(selecting || painting || picking) ? onProjector : undefined}
         screenLights={screenShown ? selectedScreen : null} onCamera={screensMode ? onCamera : undefined}
@@ -335,7 +342,7 @@ function AppPages() {
         creating ? (
           painting
             ? <PaintPanel show={show} editor={editor} paint={paint} mode={mode} onHide={hidePanel} />
-            : <EditorPanel show={show} editor={editor} flow={flow} mode={mode} onHide={hidePanel} />
+            : <EditorPanel show={show} editor={editor} flow={flow} mode={mode} onRestartVideo={videoStarts.restart} onHide={hidePanel} />
         ) : page === 'control' ? (
           <ControlPanel show={show} flow={flow} editor={editor} ask={dialog.ask} tab={controlTab} onTab={setControlTab}
             onEdit={(n) => void editScene(n)} onNew={() => void newScene()} onHide={hidePanel} />
@@ -589,7 +596,7 @@ function WatchPage({ show, layout, preset, onCamera, onExit }: { show: Show; lay
   }, [onExit]);
   return (
     <div className={`app page-watch ${idle ? 'idle' : ''}`}>
-      <Preview layout={layout} scene={show.stage} clock={show.clock} preset={preset} house={show.house} />
+      <Preview layout={layout} scene={show.stage} videos={show.videos} starts={s.stage.starts} clock={show.clock} preset={preset} house={show.house} />
       <div className="watch-card glass" role="status">
         <ModeLight page="watch" mode="blind" compact />
         <span className="watch-scene">{s.output.enabled ? on ?? 'Blackout' : 'Streaming off'}</span>
