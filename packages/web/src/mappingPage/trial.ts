@@ -30,6 +30,9 @@ export function cameraProblem(e: unknown): string {
   return e instanceof Error && e.message ? e.message : 'The camera could not be opened.';
 }
 
+/** Shown with Try again when the camera stops after it was open (the phone was locked, Safari went to the background). */
+export const CAMERA_STOPPED = 'The camera stopped. That happens when the phone is locked or Safari is in the background.';
+
 /** The ultra wide camera if the phone lists one; otherwise '' (the default back camera, zoomed out). */
 export function pickWidest(cameras: BackCamera[]): string {
   return cameras.find((c) => /ultra ?wide/i.test(c.label))?.deviceId ?? '';

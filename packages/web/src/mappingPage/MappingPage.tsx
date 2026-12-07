@@ -8,12 +8,13 @@ import { FrameAverager, findDots, type Dot } from '@xmas/engine/mapping';
 import { api } from '../api';
 import { openCamera, stopCamera, videoSource } from '../mapping/capture';
 import { applyBaseControls, DEFAULT_CAMERA, listBackCameras, type BackCamera } from '../mapping/cameraControl';
-import { cameraProblem, DARK_SECONDS, describeDots, dotLine, PICTURES, pickWidest, RING, SETTLE_MS } from './trial';
+import { CAMERA_STOPPED, cameraProblem, DARK_SECONDS, describeDots, dotLine, PICTURES, pickWidest, RING, SETTLE_MS } from './trial';
 
 type Camera = { kind: 'opening' } | { kind: 'ready'; label: string } | { kind: 'error'; message: string };
 interface Found { width: number; height: number; rgba: Uint8ClampedArray; dots: Dot[]; camera: string }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+class CameraStopped extends Error {}
 /** How long to wait for the camera's pictures before giving up. */
 const PICTURES_TIMEOUT_MS = 8000;
 
@@ -22,7 +23,7 @@ function takePictures(video: HTMLVideoElement, count: number): Promise<{ width: 
   return new Promise((resolve, reject) => {
     const source = videoSource(video);
     const avg = new FrameAverager(source.width, source.height);
-    const timer = setTimeout(() => { stop(); reject(new Error('The camera stopped sending pictures. Try again.')); }, PICTURES_TIMEOUT_MS);
+    const timer = setTimeout(() => { stop(); reject(new CameraStopped(CAMERA_STOPPED)); }, PICTURES_TIMEOUT_MS);
     const stop = source.start((_t, data) => {
       if (!('rgba' in data) || avg.count >= count) return;
       avg.add(new Uint8ClampedArray(data.rgba));
@@ -72,6 +73,8 @@ export function MappingPage() {
         if (cancelled) { stopCamera(stream); return; }
         streamRef.current = stream;
         const track = stream.getVideoTracks()[0]!;
+        // iOS ends the camera when the phone is locked or Safari goes to the background: say so, and Try again reopens it.
+        track.addEventListener('ended', () => { if (!cancelled && streamRef.current === stream) setCamera({ kind: 'error', message: CAMERA_STOPPED }); });
         await applyBaseControls(track, { ...DEFAULT_CAMERA, zoomOut: true });
         const list = await listBackCameras();
         if (cancelled) return;
@@ -98,6 +101,8 @@ export function MappingPage() {
   const find = async () => {
     const video = videoRef.current;
     if (!video || camera.kind !== 'ready') return;
+    // Don't turn the house dark for a camera that has stopped.
+    if (streamRef.current?.getVideoTracks()[0]?.readyState !== 'live' || video.readyState < 2) { setCamera({ kind: 'error', message: CAMERA_STOPPED }); return; }
     setBusy('finding'); setProblem(null); setSaved(null); setFound(null);
     try {
       darkRef.current = true;
@@ -105,8 +110,10 @@ export function MappingPage() {
       await sleep(SETTLE_MS);
       const p = await takePictures(video, PICTURES);
       setFound({ ...p, dots: findDots(p.rgba, p.width, p.height), camera: camera.label });
-    } catch (e) { setProblem((e as Error).message || 'That didn’t work. Try again.'); }
-    finally { lightsBack(); setBusy(null); }
+    } catch (e) {
+      if (e instanceof CameraStopped) setCamera({ kind: 'error', message: e.message });
+      else setProblem((e as Error).message || 'That didn’t work. Try again.');
+    } finally { lightsBack(); setBusy(null); }
   };
 
   const save = async () => {
