@@ -17,6 +17,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
     // Big libraries that rarely change get their own files, so a deploy only re-downloads the app code.
     rolldownOptions: {
+      // Two pages: the lights app, and the phone page for mapping the lights (/mapping).
+      input: { main: 'index.html', mapping: 'mapping.html' },
       output: {
         codeSplitting: {
           groups: [

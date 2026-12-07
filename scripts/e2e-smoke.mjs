@@ -465,6 +465,36 @@ try {
   await phone.getByRole('menuitemradio', { name: /^House/ }).click();
   check(await shows(phone.getByRole('button', { name: 'Camera view: House' })), 'the phone has the camera views');
 
+  // The mapping page has its own address and doesn't load the main app.
+  const mapPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const mapErrors = [];
+  mapPage.on('pageerror', (e) => mapErrors.push(e.message));
+  await mapPage.goto(`${base}/mapping`, { waitUntil: 'networkidle' });
+  check(await shows(mapPage.getByRole('heading', { name: 'Map lights' })) && await mapPage.getByRole('button', { name: 'Lights off, find markers' }).isVisible(), '/mapping opens the phone page for mapping');
+  check(await shows(mapPage.getByRole('button', { name: 'Try again' })) && mapErrors.length === 0, 'with no camera it says so and offers Try again');
+  await mapPage.close();
+  // With a (fake) camera: find, save, and recover when the camera stops as it does when a phone is locked.
+  const camBrowser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  const camPage = await (await camBrowser.newContext({ viewport: { width: 390, height: 844 }, permissions: ['camera'] })).newPage();
+  const mapCamErrors = [];
+  camPage.on('pageerror', (e) => mapCamErrors.push(e.message));
+  await camPage.goto(`${base}/mapping`, { waitUntil: 'networkidle' });
+  const findBtn = camPage.getByRole('button', { name: /^Lights off/ });
+  const enabled = () => camPage.waitForFunction(() => { const b = document.querySelector('.mp-main'); return b && !b.disabled && !document.querySelector('.mp-over'); }, null, { timeout: 15000 }).then(() => true, () => false);
+  check(await enabled(), '/mapping opens the camera');
+  await findBtn.click();
+  await camPage.waitForTimeout(500);
+  const darkDuring = (await (await fetch(`${base}/api/mapping`)).json()).dark !== null;
+  check(await shows(camPage.locator('.mp-summary')) && darkDuring && (await (await fetch(`${base}/api/mapping`)).json()).dark === null, 'the marker test holds the lights dark while it looks, then gives them back');
+  await camPage.getByRole('button', { name: 'Save this picture' }).click();
+  const savedList = async () => (await (await fetch(`${base}/api/mapping/snapshots`)).json());
+  check(await shows(camPage.getByText(/^Saved as /)) && (await savedList()).length === 1 && (await savedList())[0].dots, 'the picture and its dots are saved');
+  await camPage.evaluate(() => document.querySelector('video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('ended')));
+  check(await shows(camPage.getByRole('button', { name: 'Try again' })) && await findBtn.isDisabled(), 'when the camera stops the page says so and won’t darken the lights');
+  await camPage.getByRole('button', { name: 'Try again' }).click();
+  check(await enabled() && mapCamErrors.length === 0, 'Try again reopens the camera');
+  await camBrowser.close();
+
   // Map lights in demo mode (a simulated camera, nothing sent to the server's lights): one spot end to end.
   // The simulated camera waits for the decoder rather than dropping frames, so a busy machine only makes it slower
   // (about 17 s when idle). Close the other pages so their 3D views don't add to that, then wait for the spot to end

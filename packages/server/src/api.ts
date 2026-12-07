@@ -989,6 +989,8 @@ export async function createApp(opts: AppOptions): Promise<App> {
         if (r.header) r.header('cache-control', value); else r.setHeader?.('cache-control', value);
       },
     });
+    // The phone page for mapping the lights has its own address.
+    for (const url of ['/mapping', '/mapping/']) server.get(url, (_req, reply) => reply.sendFile('mapping.html'));
   }
   // Unknown /api routes are 404 JSON, never the UI. The token hook above runs first for /api.
   server.setNotFoundHandler((req, reply) => { reply.code(404).send({ error: `no route ${req.method} ${req.url.split('?')[0]}` }); });
