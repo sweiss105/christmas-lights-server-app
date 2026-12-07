@@ -242,6 +242,18 @@ describe('mapping mode on the server', () => {
     for (const seconds of [61, -1, 'x']) expect((await post(app, '/api/mapping/dark', { seconds })).statusCode).toBe(400);
   });
 
+  it('the brightness test and the dark hold end each other', async () => {
+    const { app } = await makeApp();
+    await post(app, '/api/mapping/dark', { seconds: 60 });
+    await post(app, '/api/mapping/preview', { k: 10, level: 0.5, seconds: 20 });
+    expect((await app.server.inject('/api/mapping')).json().dark).toBeNull();
+    expect(lit((await app.server.inject('/api/frame')).rawPayload).on.length).toBeGreaterThan(0); // the test lights, not darkness
+    await post(app, '/api/mapping/dark', { seconds: 60 });
+    expect(lit((await app.server.inject('/api/frame')).rawPayload).on).toEqual([]);
+    await post(app, '/api/mapping/dark', { seconds: 0 });
+    expect(await firstPixel(app)).toEqual([128, 0, 0]); // the scene, not the brightness test coming back
+  });
+
   const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
   const snap = (app: App, label: string, body: Buffer, type = 'image/jpeg') => app.server.inject({ method: 'POST', url: `/api/mapping/snapshots?label=${encodeURIComponent(label)}`, headers: { 'content-type': type }, payload: body });
 

@@ -3,12 +3,12 @@
  * string dark, find the battery markers the camera can see, show their colours, and save the
  * colour picture so the detection can be tuned from real footage.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FrameAverager, findDots, type Dot } from '@xmas/engine/mapping';
 import { api } from '../api';
 import { openCamera, stopCamera, videoSource } from '../mapping/capture';
 import { applyBaseControls, DEFAULT_CAMERA, listBackCameras, type BackCamera } from '../mapping/cameraControl';
-import { CAMERA_STOPPED, cameraProblem, DARK_SECONDS, describeDots, dotLine, PICTURES, pickWidest, RING, SETTLE_MS } from './trial';
+import { CAMERA_STOPPED, cameraProblem, DARK_SECONDS, describeDots, dotLine, PICTURES, pickWidest, pictureSaver, RING, SETTLE_MS } from './trial';
 
 type Camera = { kind: 'opening' } | { kind: 'ready'; label: string } | { kind: 'error'; message: string };
 interface Found { width: number; height: number; rgba: Uint8ClampedArray; dots: Dot[]; camera: string }
@@ -116,17 +116,23 @@ export function MappingPage() {
     } finally { lightsBack(); setBusy(null); }
   };
 
-  const save = async () => {
-    if (!found) return;
-    setBusy('saving'); setProblem(null);
-    try {
+  // One saver per found picture: a second press after a failure carries on where the first stopped.
+  const saver = useMemo(() => found && pictureSaver({
+    picture: async () => {
       const canvas = document.createElement('canvas');
       drawFound(canvas, found, false);
       const jpeg = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.92));
       if (!jpeg) throw new Error('This browser could not make the picture file.');
-      const { file } = await api.saveSnapshot(jpeg, 'marker-test');
-      await api.saveSnapshotDots(file, { width: found.width, height: found.height, camera: found.camera, dots: found.dots });
-      setSaved(file);
+      return (await api.saveSnapshot(jpeg, 'marker-test')).file;
+    },
+    dots: async (file) => { await api.saveSnapshotDots(file, { width: found.width, height: found.height, camera: found.camera, dots: found.dots }); },
+  }), [found]);
+
+  const save = async () => {
+    if (!saver) return;
+    setBusy('saving'); setProblem(null);
+    try {
+      setSaved(await saver());
     } catch (e) { setProblem((e as Error).message || 'Saving didn’t work. Try again.'); }
     finally { setBusy(null); }
   };

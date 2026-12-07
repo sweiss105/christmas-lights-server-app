@@ -213,7 +213,7 @@ export const api = {
     const res = await fetch(`/api/mapping/snapshots?label=${enc(label)}`, {
       method: 'POST', headers: { 'x-client-id': CLIENT_ID, 'content-type': 'image/jpeg' }, body: jpeg, credentials: 'same-origin',
     });
-    if (!res.ok) throw new ApiError(res.status, `saving the picture failed (${res.status})`);
+    if (!res.ok) throw new ApiError(res.status, ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `saving the picture failed (${res.status})`);
     return (await res.json()) as { file: string };
   },
   saveSnapshotDots: (file: string, body: { width: number; height: number; camera?: string; dots: Dot[] }) => call<{ file: string }>('PUT', `/api/mapping/snapshots/${enc(file)}/dots`, body),

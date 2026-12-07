@@ -40,3 +40,16 @@ export function pickWidest(cameras: BackCamera[]): string {
 
 /** Ring colour for a dot on the picture. */
 export const RING: Record<MarkerColour, string> = { red: '#ff5a4d', green: '#4ddc6a', blue: '#5aa2ff', yellow: '#ffd84d', white: '#ffffff', unknown: '#9aa3b2' };
+
+/**
+ * Saving a found picture is two uploads: the picture, then its dots. If the dots fail, pressing Save
+ * again must not upload the picture a second time, so the file name is kept between tries.
+ */
+export function pictureSaver(io: { picture: () => Promise<string>; dots: (file: string) => Promise<void> }): () => Promise<string> {
+  let file: string | null = null;
+  return async () => {
+    file ??= await io.picture();
+    await io.dots(file);
+    return file;
+  };
+}

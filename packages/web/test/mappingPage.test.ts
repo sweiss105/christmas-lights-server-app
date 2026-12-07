@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Dot, MarkerColour } from '@xmas/engine/mapping';
-import { cameraProblem, describeDots, dotLine, pickWidest } from '../src/mappingPage/trial';
+import { api } from '../src/api';
+import { cameraProblem, describeDots, dotLine, pickWidest, pictureSaver } from '../src/mappingPage/trial';
+
+afterEach(() => vi.unstubAllGlobals());
 
 const dot = (colour: MarkerColour, over: Partial<Dot> = {}): Dot => ({ x: 0, y: 0, size: 9, peak: 150, rgb: [0, 0, 0], colour, burnt: 0, ...over });
 
@@ -30,5 +33,29 @@ describe('the /mapping page', () => {
     expect(pickWidest(cams)).toBe('b');
     expect(pickWidest([cams[0]!, cams[2]!])).toBe(''); // none is an ultra wide: the default camera, zoomed out
     expect(pickWidest([])).toBe('');
+  });
+
+  it('saving again after the dots failed does not upload the picture twice', async () => {
+    const calls: string[] = [];
+    let failDots = true;
+    const save = pictureSaver({
+      picture: async () => { calls.push('picture'); return 'a.jpg'; },
+      dots: async (file) => { calls.push(`dots ${file}`); if (failDots) { failDots = false; throw new Error('offline'); } },
+    });
+    await expect(save()).rejects.toThrow('offline');
+    expect(await save()).toBe('a.jpg');
+    expect(calls).toEqual(['picture', 'dots a.jpg', 'dots a.jpg']);
+    // A picture that failed to upload is tried again.
+    let failPicture = true;
+    const again = pictureSaver({ picture: async () => { if (failPicture) { failPicture = false; throw new Error('too big'); } return 'b.jpg'; }, dots: async () => {} });
+    await expect(again()).rejects.toThrow('too big');
+    expect(await again()).toBe('b.jpg');
+  });
+
+  it('a refused picture shows the server\'s reason', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'not a JPEG picture' }), { status: 400, headers: { 'content-type': 'application/json' } }));
+    await expect(api.saveSnapshot(new Blob(['x']), 'marker-test')).rejects.toThrow('not a JPEG picture');
+    vi.stubGlobal('fetch', async () => new Response('<html>too large</html>', { status: 413 }));
+    await expect(api.saveSnapshot(new Blob(['x']), 'marker-test')).rejects.toThrow('saving the picture failed (413)');
   });
 });

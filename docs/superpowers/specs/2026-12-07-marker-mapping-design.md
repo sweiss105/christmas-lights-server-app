@@ -12,8 +12,8 @@ stood**. Today that comes from the porch lights, whose positions are model-based
 lie almost in one plane.
 
 The owner wants a method that is reliable. The idea: put **markers** at places whose positions are
-known from the house scans. The markers are **bare LEDs on coin cells** (red, green, blue, yellow,
-white), always on, which the owner sets out where the app says. The owner also wants mapping on
+known from the house scans. The markers are **bare LEDs on coin cells** (red, green, blue, white;
+the owner dropped yellow on 2026-12-07 as too weak), always on, which the owner sets out where the app says. The owner also wants mapping on
 **its own phone-friendly page**, `xmas.weiss-audio.com/mapping`, apart from the main lights site.
 
 ## Goals
@@ -110,6 +110,13 @@ three directions and never in a line. Lawn markers go on a stake, off the ground
    than a few picture pixels, the spot is rejected: "the phone moved".
 4. **Tell.** The page says what this spot added: lights read, lights now seen from two spots,
    whether it connects to the spots filmed before.
+
+### Asking about a dot
+
+Owner's request (2026-12-07): when the app can't tell whether a dot is a marker (a lit window the
+size of a dot, a dot that fits no marker's place), it **shows the owner that dot and asks**: a
+close-up of the dot with "Is this one of your markers?" and Yes / No. A "no" is remembered for that
+spot and the dot is left out. This is asked only for dots in doubt, never for every dot.
 
 ### Solving
 
