@@ -715,4 +715,21 @@ describe('painted layers', () => {
     const preset = await app.server.inject({ method: 'PUT', url: '/api/presets/Green', payload: { effect: 'solid', paint: onlyFirst } });
     expect('paint' in preset.json()).toBe(false);
   });
+
+  it('serves the mapping page at /mapping', async () => {
+    const webRoot = await mkdtemp(join(tmpdir(), 'xmas-web-'));
+    await writeFile(join(webRoot, 'index.html'), '<!doctype html><title>Porch Lights</title>');
+    await writeFile(join(webRoot, 'mapping.html'), '<!doctype html><title>Map lights</title>');
+    const { app } = await makeApp({}, undefined, webRoot);
+    for (const url of ['/mapping', '/mapping/', '/mapping?x=1']) {
+      const r = await app.server.inject({ method: 'GET', url });
+      expect(r.statusCode, url).toBe(200);
+      expect(r.body).toContain('Map lights');
+      expect(r.headers['cache-control']).toBe('no-cache');
+      expect(r.headers['content-type']).toMatch(/^text\/html/);
+    }
+    expect((await app.server.inject('/')).body).toContain('Porch Lights');
+    expect((await app.server.inject('/api/nope')).statusCode).toBe(404);
+    expect((await app.server.inject('/mapping/nope')).statusCode).toBe(404);
+  });
 });

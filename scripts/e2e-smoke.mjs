@@ -465,6 +465,15 @@ try {
   await phone.getByRole('menuitemradio', { name: /^House/ }).click();
   check(await shows(phone.getByRole('button', { name: 'Camera view: House' })), 'the phone has the camera views');
 
+  // The mapping page has its own address and doesn't load the main app.
+  const mapPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const mapErrors = [];
+  mapPage.on('pageerror', (e) => mapErrors.push(e.message));
+  await mapPage.goto(`${base}/mapping`, { waitUntil: 'networkidle' });
+  check(await shows(mapPage.getByRole('heading', { name: 'Map lights' })) && await mapPage.getByRole('button', { name: 'Lights off, find markers' }).isVisible(), '/mapping opens the phone page for mapping');
+  check(await shows(mapPage.getByRole('button', { name: 'Try again' })) && mapErrors.length === 0, 'with no camera it says so and offers Try again');
+  await mapPage.close();
+
   // Map lights in demo mode (a simulated camera, nothing sent to the server's lights): one spot end to end.
   // The simulated camera waits for the decoder rather than dropping frames, so a busy machine only makes it slower
   // (about 17 s when idle). Close the other pages so their 3D views don't add to that, then wait for the spot to end
