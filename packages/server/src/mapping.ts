@@ -8,7 +8,7 @@ import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { Engine } from '@xmas/engine';
-import { clampParams, planMapping, slotMasks, type MappingParams, type MappingPlan } from '@xmas/engine/mapping';
+import { clampParams, planMapping, slotMasks, type Dot, type MarkerColour, type MappingParams, type MappingPlan } from '@xmas/engine/mapping';
 import type { OutputLoop } from './output.js';
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -59,9 +59,15 @@ export function registerMapping(server: FastifyInstance, deps: MappingDeps) {
   let running: Running | null = null;
   /** Brightness test: the first pass's lights held steady, so the phone can judge how they look. */
   let preview: { mask: Uint8Array; level: number; until: number } | null = null;
+  /** Marker test: every light held off, so the phone sees only the battery markers. Always ends by itself. */
+  let dark: { until: number } | null = null;
 
   /** Draws the current slot over the frame, or nothing once the sequence is over. */
   const overlay = (frame: Uint8Array, t: number): boolean => {
+    if (!running && dark) {
+      if (t >= dark.until) dark = null;
+      else { frame.fill(0); return true; }
+    }
     if (!running && preview) {
       if (t >= preview.until) { preview = null; return false; }
       const { brightness, gamma } = deps.engine().output;
@@ -89,6 +95,7 @@ export function registerMapping(server: FastifyInstance, deps: MappingDeps) {
     active: running !== null && output.now() < running.endsAt,
     now: output.now(),
     streaming: output.running,
+    dark: dark && output.now() < dark.until ? { until: dark.until } : null,
     ...(running && { startsAt: running.startsAt, endsAt: running.endsAt, params: running.plan.params }),
   });
 
@@ -108,10 +115,21 @@ export function registerMapping(server: FastifyInstance, deps: MappingDeps) {
     if (plan.durationMs > MAX_SEQUENCE_MS) throw httpError(400, `that sequence would take ${Math.round(plan.durationMs / 1000)} s; use fewer passes or a shorter hold`);
     const startsAt = output.now() + lead / 1000;
     running = { plan, masks: slotMasks(engine.layout, plan), startsAt, endsAt: startsAt + plan.durationMs / 1000 };
+    dark = null;
     return { ...status(), plan };
   });
 
-  server.post('/api/mapping/stop', async () => { running = null; preview = null; return status(); });
+  server.post('/api/mapping/stop', async () => { running = null; preview = null; dark = null; return status(); });
+
+  /** Hold every light off for `seconds` (max 60; 0 ends it), so only the battery markers show. */
+  server.post<{ Body: { seconds?: number } }>('/api/mapping/dark', async (req) => {
+    const seconds = req.body?.seconds ?? 20;
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds > 60) throw httpError(400, 'seconds must be 0..60');
+    if (running && output.now() < running.endsAt) throw httpError(409, 'a mapping sequence is playing');
+    preview = null;
+    dark = seconds > 0 ? { until: output.now() + seconds } : null;
+    return status();
+  });
 
   /** Hold every k-th light on at `level` for `seconds` (max 30), to set the brightness by eye. */
   server.post<{ Body: Partial<MappingParams> & { seconds?: number } }>('/api/mapping/preview', async (req) => {
@@ -125,6 +143,7 @@ export function registerMapping(server: FastifyInstance, deps: MappingDeps) {
     const mask = new Uint8Array(engine.layout.count);
     for (const i of plan.passes[0]?.pixels ?? []) mask[i] = 1;
     preview = seconds > 0 ? { mask, level: params.level, until: output.now() + seconds } : null;
+    dark = null;
     return { ...status(), preview: preview ? { lights: plan.passes[0]?.pixels.length ?? 0, level: params.level, until: preview.until } : null };
   });
 
@@ -217,7 +236,57 @@ export function registerMapping(server: FastifyInstance, deps: MappingDeps) {
     return { deleted: files.length };
   });
 
-  return { overlay, stop: () => { running = null; preview = null; } };
+  // ---- snapshots: colour pictures of the markers from the phone, with the dots it found --------
+  const snapDir = join(deps.dataDir, 'mapping-snapshots');
+  const MAX_SNAPSHOTS = 40;
+  const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+  const SNAPSHOT_NAME = /^[\w-]+\.jpg$/;
+  const snapshotFile = (file: string) => { if (!SNAPSHOT_NAME.test(file)) throw httpError(400, 'bad file name'); return join(snapDir, file); };
+  server.addContentTypeParser('image/jpeg', { parseAs: 'buffer', bodyLimit: MAX_SNAPSHOT_BYTES }, (_req, body, done) => done(null, body));
+
+  server.post<{ Querystring: { label?: string } }>('/api/mapping/snapshots', { bodyLimit: MAX_SNAPSHOT_BYTES }, async (req) => {
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length < 4 || body[0] !== 0xff || body[1] !== 0xd8) throw httpError(400, 'not a JPEG picture');
+    const label = String(req.query.label ?? '').replace(/[^A-Za-z0-9-]+/g, '').slice(0, 40) || 'snapshot';
+    const file = `${new Date().toISOString().replace(/[:.]/g, '-')}_${label}.jpg`;
+    await mkdir(snapDir, { recursive: true });
+    await writeFile(join(snapDir, `${file}.tmp`), body);
+    await rename(join(snapDir, `${file}.tmp`), join(snapDir, file));
+    const all = (await readdir(snapDir)).filter((f) => SNAPSHOT_NAME.test(f)).sort();
+    for (const old of all.slice(0, Math.max(0, all.length - MAX_SNAPSHOTS))) {
+      await unlink(join(snapDir, old)).catch(() => {});
+      await unlink(join(snapDir, `${old}.json`)).catch(() => {});
+    }
+    return { file };
+  });
+
+  server.put<{ Params: { file: string }; Body: { width?: number; height?: number; camera?: string; dots?: Dot[] } }>('/api/mapping/snapshots/:file/dots', async (req) => {
+    const path = snapshotFile(req.params.file);
+    const found = parseDots(req.body);
+    try { await stat(path); } catch { throw httpError(404, 'no such snapshot'); }
+    await writeFile(`${path}.json.tmp`, JSON.stringify(found) + '\n');
+    await rename(`${path}.json.tmp`, `${path}.json`);
+    return { file: req.params.file };
+  });
+
+  server.get('/api/mapping/snapshots', async () => {
+    const files = await readdir(snapDir).catch(() => [] as string[]);
+    const have = new Set(files);
+    return Promise.all(files.filter((f) => SNAPSHOT_NAME.test(f)).sort().reverse().map(async (f) => {
+      const s = await stat(join(snapDir, f));
+      return { file: f, bytes: s.size, createdAt: s.mtime.toISOString(), dots: have.has(`${f}.json`) };
+    }));
+  });
+
+  server.get<{ Params: { file: string } }>('/api/mapping/snapshots/:file', async (req, reply) => {
+    const path = snapshotFile(req.params.file);
+    let bytes: number;
+    try { bytes = (await stat(path)).size; } catch { throw httpError(404, 'no such snapshot'); }
+    reply.header('content-type', 'image/jpeg').header('content-length', bytes).header('cache-control', 'no-store');
+    return reply.send(createReadStream(path));
+  });
+
+  return { overlay, stop: () => { running = null; preview = null; dark = null; } };
 }
 
 function parseView(b: Partial<MappingView> | undefined, layoutPixels: number): MappingView {
@@ -247,4 +316,24 @@ function parseView(b: Partial<MappingView> | undefined, layoutPixels: number): M
     params: clampParams(b.params ?? {}),
     detections, stats, ...(label && { label }), ...(camera && { camera }),
   };
+}
+
+const MARKER_COLOURS: MarkerColour[] = ['red', 'green', 'blue', 'yellow', 'white', 'unknown'];
+
+/** The dots the phone found in a snapshot, checked and trimmed before they're written beside it. */
+function parseDots(b: { width?: number; height?: number; camera?: string; dots?: Dot[] } | undefined) {
+  if (!b || typeof b !== 'object') throw httpError(400, 'expected the dots found in the picture');
+  const size = (v: unknown, what: string) => {
+    if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 8192) throw httpError(400, `${what} must be a whole number 1..8192`);
+    return v as number;
+  };
+  const width = size(b.width, 'width'), height = size(b.height, 'height');
+  if (!Array.isArray(b.dots) || b.dots.length > 200) throw httpError(400, 'dots must be a list of at most 200');
+  const num = (v: unknown) => { if (typeof v !== 'number' || !Number.isFinite(v)) throw httpError(400, 'each dot needs x, y, size, peak, rgb, colour and burnt'); return v; };
+  const dots: Dot[] = b.dots.map((d) => {
+    if (!d || typeof d !== 'object' || !Array.isArray(d.rgb) || d.rgb.length !== 3 || !MARKER_COLOURS.includes(d.colour)) throw httpError(400, 'each dot needs x, y, size, peak, rgb, colour and burnt');
+    return { x: num(d.x), y: num(d.y), size: num(d.size), peak: num(d.peak), rgb: [num(d.rgb[0]), num(d.rgb[1]), num(d.rgb[2])], colour: d.colour, burnt: num(d.burnt) };
+  });
+  const camera = typeof b.camera === 'string' ? b.camera.slice(0, 80) : undefined;
+  return { width, height, ...(camera && { camera }), dots };
 }

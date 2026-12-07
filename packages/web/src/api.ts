@@ -1,5 +1,5 @@
 import type { LayerConfig, LayoutConfig, PaletteStop, ParamSpec, SavedPalette, SceneConfig } from '@xmas/engine';
-import type { DecodeStats, MappingParams, MappingPlan } from '@xmas/engine/mapping';
+import type { DecodeStats, Dot, MappingParams, MappingPlan } from '@xmas/engine/mapping';
 
 /** A saved layer look. */
 export type Preset = Omit<LayerConfig, 'id' | 'enabled' | 'paint'> & { name: string };
@@ -206,6 +206,17 @@ export const api = {
   /** Brightness test: every k-th light held at `level` for `seconds` (0 stops it). */
   mappingPreview: (p: Partial<MappingParams> & { seconds: number }) => call<{ preview: { lights: number; level: number } | null }>('POST', '/api/mapping/preview', p),
   mappingStop: () => call<{ active: boolean }>('POST', '/api/mapping/stop'),
+  /** Marker test: every light off for `seconds` (0 ends it); it always ends by itself. */
+  mappingDark: (seconds: number) => call<{ dark: { until: number } | null }>('POST', '/api/mapping/dark', { seconds }),
+  /** A colour picture of the markers from the phone; raw JPEG bytes, not JSON. */
+  saveSnapshot: async (jpeg: Blob, label: string) => {
+    const res = await fetch(`/api/mapping/snapshots?label=${enc(label)}`, {
+      method: 'POST', headers: { 'x-client-id': CLIENT_ID, 'content-type': 'image/jpeg' }, body: jpeg, credentials: 'same-origin',
+    });
+    if (!res.ok) throw new ApiError(res.status, `saving the picture failed (${res.status})`);
+    return (await res.json()) as { file: string };
+  },
+  saveSnapshotDots: (file: string, body: { width: number; height: number; camera?: string; dots: Dot[] }) => call<{ file: string }>('PUT', `/api/mapping/snapshots/${enc(file)}/dots`, body),
   mappingViews: () => call<MappingView[]>('GET', '/api/mapping/views'),
   saveMappingView: (v: Omit<MappingView, 'id' | 'createdAt' | 'layoutPixels'>) => call<MappingView>('POST', '/api/mapping/views', v),
   /** A spot's footage copy (see mapping/cameraControl.ts); raw bytes, not JSON. */

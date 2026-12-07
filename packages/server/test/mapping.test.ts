@@ -1,5 +1,5 @@
 import { gzipSync } from 'node:zlib';
-import { mkdtemp, readdir } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -193,5 +193,112 @@ describe('mapping mode on the server', () => {
     expect(res.json().file).toMatch(/^before-mapping-.*\.json$/);
     expect(await readdir(join(dir, 'backups'))).toContain(res.json().file);
     expect((await app.server.inject({ method: 'POST', url: '/api/backups', payload: { reason: '../x' } })).statusCode).toBe(400);
+  });
+
+  // ---- marker test: dark hold and colour snapshots --------------------------------------------
+  const post = (app: App, url: string, payload?: unknown) => app.server.inject({ method: 'POST', url, ...(payload !== undefined && { payload: payload as object }) });
+  const firstPixel = async (app: App) => [...(await app.server.inject('/api/frame')).rawPayload.subarray(0, 3)];
+
+  it('dark hold turns every light off and ends by itself', async () => {
+    const { app } = await makeApp();
+    expect(await firstPixel(app)).toEqual([128, 0, 0]);
+    const t0 = app.output.now();
+    const res = await post(app, '/api/mapping/dark', { seconds: 20 });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().dark.until).toBeGreaterThan(t0 + 19.5);
+    expect(res.json().dark.until).toBeLessThan(t0 + 21);
+    expect(lit((await app.server.inject('/api/frame')).rawPayload).on).toEqual([]);
+    // Past its time the hold lets go without anyone asking.
+    const frame = new Uint8Array(60 * 3).fill(9);
+    app.output.overlay!(frame, res.json().dark.until + 0.01);
+    expect(frame[0]).toBe(9);
+    expect(await firstPixel(app)).toEqual([128, 0, 0]);
+    expect((await post(app, '/api/mapping/dark')).json().dark.until).toBeGreaterThan(app.output.now() + 19); // 20 s by default
+  });
+
+  it('dark hold is refused during a sequence, and a sequence or stop ends it', async () => {
+    const { app } = await makeApp();
+    await post(app, '/api/mapping/start', { leadMs: 5000 });
+    const refused = await post(app, '/api/mapping/dark', { seconds: 5 });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toBe('a mapping sequence is playing');
+    await post(app, '/api/mapping/stop');
+    await post(app, '/api/mapping/dark', { seconds: 60 });
+    expect((await app.server.inject('/api/mapping')).json().dark).toBeTruthy();
+    expect((await post(app, '/api/mapping/start', { k: 5, passes: 1, holdMs: 200, leadMs: 0 })).statusCode).toBe(200);
+    expect((await app.server.inject('/api/mapping')).json().dark).toBeFalsy();
+    await post(app, '/api/mapping/stop');
+    await post(app, '/api/mapping/dark', { seconds: 60 });
+    await post(app, '/api/mapping/stop');
+    expect(await firstPixel(app)).toEqual([128, 0, 0]);
+  });
+
+  it('dark hold: seconds 0 ends it; 61 and -1 are refused', async () => {
+    const { app } = await makeApp();
+    await post(app, '/api/mapping/dark', { seconds: 30 });
+    const off = await post(app, '/api/mapping/dark', { seconds: 0 });
+    expect(off.json().dark).toBeNull();
+    expect(await firstPixel(app)).toEqual([128, 0, 0]);
+    for (const seconds of [61, -1, 'x']) expect((await post(app, '/api/mapping/dark', { seconds })).statusCode).toBe(400);
+  });
+
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+  const snap = (app: App, label: string, body: Buffer, type = 'image/jpeg') => app.server.inject({ method: 'POST', url: `/api/mapping/snapshots?label=${encodeURIComponent(label)}`, headers: { 'content-type': type }, payload: body });
+
+  it('a snapshot is saved, listed and read back', async () => {
+    const { app, dir } = await makeApp();
+    const res = await snap(app, 'Front yard!', JPEG);
+    expect(res.statusCode).toBe(200);
+    const file = res.json().file as string;
+    expect(file).toMatch(/^[\w-]+_Frontyard\.jpg$/);
+    expect(await readdir(join(dir, 'mapping-snapshots'))).toEqual([file]);
+    const list = (await app.server.inject('/api/mapping/snapshots')).json();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ file, bytes: JPEG.length, dots: false });
+    expect(Number.isNaN(Date.parse(list[0].createdAt))).toBe(false);
+    const back = await app.server.inject(`/api/mapping/snapshots/${file}`);
+    expect(back.headers['content-type']).toBe('image/jpeg');
+    expect(Buffer.compare(back.rawPayload, JPEG)).toBe(0);
+    expect((await snap(app, '', JPEG)).json().file).toMatch(/_snapshot\.jpg$/);
+  });
+
+  it('dots are saved beside the picture', async () => {
+    const { app, dir } = await makeApp();
+    const file = (await snap(app, 'a', JPEG)).json().file as string;
+    const body = { width: 1280, height: 720, camera: 'Back Triple Camera@0.5', dots: [{ x: 10.5, y: 20, size: 9, peak: 200, rgb: [255, 0, 0], colour: 'red', burnt: 0.2 }] };
+    const res = await app.server.inject({ method: 'PUT', url: `/api/mapping/snapshots/${file}/dots`, payload: body });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ file });
+    expect(JSON.parse(await readFile(join(dir, 'mapping-snapshots', `${file}.json`), 'utf8'))).toEqual(body);
+    expect((await app.server.inject('/api/mapping/snapshots')).json()[0].dots).toBe(true);
+    expect((await app.server.inject({ method: 'PUT', url: '/api/mapping/snapshots/2026-nothing_x.jpg/dots', payload: body })).statusCode).toBe(404);
+    expect((await app.server.inject({ method: 'PUT', url: `/api/mapping/snapshots/${file}/dots`, payload: { width: 1280, height: 720, dots: 'no' } })).statusCode).toBe(400);
+  });
+
+  it('bad uploads write nothing', async () => {
+    const { app, dir } = await makeApp();
+    const before = await readFile(join(dir, 'state.json'), 'utf8').catch(() => null);
+    expect((await snap(app, 'x', Buffer.from('hello'))).statusCode).toBe(400);
+    expect((await snap(app, 'x', Buffer.from('hello'))).json().error).toBe('not a JPEG picture');
+    expect((await snap(app, 'x', Buffer.concat([JPEG, Buffer.alloc(8 * 1024 * 1024)]))).statusCode).toBe(413);
+    for (const bad of ['..%2Fstate.json', 'state.json', 'a.jpg.json', '.jpg']) {
+      expect((await app.server.inject({ method: 'PUT', url: `/api/mapping/snapshots/${bad}/dots`, payload: { width: 1, height: 1, dots: [] } })).statusCode, bad).toBe(400);
+      expect((await app.server.inject(`/api/mapping/snapshots/${bad}`)).statusCode, bad).toBe(400);
+    }
+    expect(await readdir(join(dir, 'mapping-snapshots')).catch(() => [])).toEqual([]);
+    expect(await readFile(join(dir, 'state.json'), 'utf8').catch(() => null)).toBe(before);
+  });
+
+  it('only the newest 40 snapshots are kept, with their dots', async () => {
+    const { app, dir } = await makeApp();
+    const files: string[] = [];
+    for (let i = 0; i < 42; i++) {
+      files.push((await snap(app, `s${String(i).padStart(2, '0')}`, JPEG)).json().file);
+      if (i < 2) await app.server.inject({ method: 'PUT', url: `/api/mapping/snapshots/${files[i]}/dots`, payload: { width: 1, height: 1, dots: [] } });
+      await new Promise((r) => setTimeout(r, 2)); // file names carry the time to the millisecond
+    }
+    const list = (await app.server.inject('/api/mapping/snapshots')).json() as { file: string }[];
+    expect(list.map((f) => f.file)).toEqual(files.slice(2).reverse());
+    expect((await readdir(join(dir, 'mapping-snapshots'))).sort()).toEqual(files.slice(2).sort());
   });
 });
